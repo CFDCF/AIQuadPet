@@ -1,0 +1,16 @@
+# Secrets & per-user runtime state (config.json holds the DeepSeek API key)
+config.json
+deepseek_tracker.json
+claude_quota_cache.json
+*.log
+*.log.*
+
+# Build output (rebuild with build_exe.bat)
+AIQuadPet.exe
+build/
+dist/
+*.spec
+
+# Python
+__pycache__/
+*.pyc

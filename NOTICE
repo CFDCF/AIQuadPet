@@ -1,0 +1,9 @@
+AI Quad Pet
+Copyright 2026 crossingzenithxx-cloud
+
+This product includes software derived from BrimDeck
+(https://github.com/MoFeng2223/BrimDeck), licensed under the Apache License 2.0.
+claude_brimdeck.py is a Python port of BrimDeck's Claude quota reader
+(C# -> Python), with changes: disk cache keyed by hashed account ids,
+per-token 429 backoff, and an offline plan-usage-history fallback.
+The BrimDeck-style bubble animation in pet_window.py is also adapted from it.
