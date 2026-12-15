@@ -9,7 +9,7 @@
 ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white)
 ![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue)
-[![Release](https://img.shields.io/github/v/release/crossingzenithxx-cloud/AIQuadPet)](https://github.com/crossingzenithxx-cloud/AIQuadPet/releases/latest)
+[![Release](https://img.shields.io/github/v/release/CFDCF/AIQuadPet)](https://github.com/CFDCF/AIQuadPet/releases/latest)
 
 [功能](#功能) · [界面](#界面一览) · [安装](#安装与运行) · [各平台怎么读额度](#各平台怎么读额度) · [隐私](#隐私与安全) · [开发](#开发)
 
@@ -60,14 +60,14 @@
 
 ### 直接下载（推荐）
 
-到 [Releases](https://github.com/crossingzenithxx-cloud/AIQuadPet/releases/latest) 下载 `AIQuadPet.exe`，双击就能运行，不需要安装 Python。程序会在 exe 所在的文件夹里生成 `config.json` 和日志文件，所以建议把它放进一个单独的文件夹。
+到 [Releases](https://github.com/CFDCF/AIQuadPet/releases/latest) 下载 `AIQuadPet.exe`，双击就能运行，不需要安装 Python。程序会在 exe 所在的文件夹里生成 `config.json` 和日志文件，所以建议把它放进一个单独的文件夹。
 
 exe 没有代码签名，第一次运行时 Windows SmartScreen 可能会拦截，点「更多信息 → 仍要运行」即可。Release 页面上有 SHA-256 校验值，可以用来核对文件。
 
 ### 从源码运行
 
 ```powershell
-git clone https://github.com/crossingzenithxx-cloud/AIQuadPet.git
+git clone https://github.com/CFDCF/AIQuadPet.git
 cd AIQuadPet
 python -m pip install -r requirements.txt
 Copy-Item config.example.json config.json   # 可选：不复制的话，第一次启动会自动生成
