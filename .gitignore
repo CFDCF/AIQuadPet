@@ -14,3 +14,7 @@ dist/
 # Python
 __pycache__/
 *.pyc
+
+# Promo video build output
+promo/build/
+promo/out/
