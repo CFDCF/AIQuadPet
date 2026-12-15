@@ -1,45 +1,30 @@
 # 宣传视频进度（AI Quad Pet promo）
 
-状态：DONE（2026-12-16 完成，成片 76.6 秒，10 MB）
+状态：DONE（2026-12-16 竖版短视频完成：38.6 秒，1080×1920，7.9 MB，已发给用户）
 
-## 目标
-为 E:\AIQuadPet（AI Quad Pet，Windows 任务栏桌宠，显示 Codex / Claude / Antigravity / DeepSeek 四个平台剩余额度）
-做一条约 70 秒的中文宣传视频：文案、画面、配音都由 Claude 完成。
-成片：`E:\AIQuadPet\promo\out\AIQuadPet_promo.mp4`（1920×1080，30fps，H.264 + AAC，烧录中文字幕）。
+## 用户最新要求（2026-12-16，取代旧的横版视频）
+用户不满意横版视频的配音（Windows 慧慧太机械），要求：
+- 配音换成自然的声音：用户选了 **微软晓伊神经语音**（edge-tts，`zh-CN-XiaoyiNeural`）。
+  （用户原本想要 Breeze Blue 的 Breeze TTS 2，但它需要 12GB 显存和 Linux，开源权重只许非商用，所以没用。）
+- **竖版 9:16**，要发 TikTok，**动画要多**，要符合短视频要点：前 2 秒抛痛点、每 2–3 秒切镜、画面一直在动、
+  大字逐字高亮字幕、切镜音效、结尾 CTA + 引导评论；避开 TikTok 界面遮挡区（上 180px、下 380px、右 150px）。
 
-## 已完成
-- [x] 文案：`promo/script.py`（9 个分镜：hook, intro, rings, card, layouts, poses, center, privacy, cta；`voice` 是配音文本，`sub` 是字幕）
-- [x] 配音：`python promo/make_voice.py` → `promo/build/voice_<id>.wav`（Windows 离线 OneCore 语音 “Microsoft Huihui”，语速 1.08，16kHz 单声道）
-      时长写在 `promo/build/durations.json`，共约 67.7 秒；已检查过有声音、停顿正常
-- [x] `promo/tts.ps1`：WinRT 语音合成脚本（离线，不把文案发给任何在线服务）
+交付物：`E:\AIQuadPet\promo\out\AIQuadPet_short.mp4`（1080×1920，30fps）。
+（旧的横版 `AIQuadPet_promo.mp4` 已完成，保留但不再是交付物。）
 
-## 待完成
-- [x] `promo/make_promo.py`（已完成，9 个分镜静帧已逐一检查并修正遮挡；`--stills` 可只出静帧）：用 PIL 逐帧画面 → 管道给 ffmpeg 编码。每个分镜时长 = 配音时长 + 约 0.6 秒留白
-      视觉风格和 README 一致：深色渐变背景 (24,28,44)→(12,14,24)，强调色 #4D6BFE，字体 msyhbd.ttc / msyh.ttc
-      素材全部用仓库现有的：
-      - `renderer.load_cutouts(ASSETS_DIR)`、`renderer.render_pet_composite(...)`（可以改 quotas 的 outer_pct/inner_pct 做圆环填充动画）、
-        `renderer.squash_composite_for_tk` 或自己做缩放实现 Q 弹落地
-      - `providers.make_demo_quotas()` 演示数据（不要用真实账号数据）
-      - `docs/images/*.png`（hero、layouts、poses、control_overview/poses/settings）
-      分镜画面设想：
-      1 hook：四个平台标签依次弹出，出现“额度没了？”的红色警告感
-      2 intro：桌面 + 任务栏，桌宠从上方落下 Q 弹落地，标题 AI Quad Pet
-      3 rings：放大到圆环，圆环从 0 填充到演示数值，标注外圈 5h / 内圈 周
-      4 card：桌宠旁弹出详情卡片（可用 docs/images/control_overview.png 局部，或用 Tk 截一张真实气泡卡片）
-      5 layouts：8 种布局快速切换（render_pet_composite 的 layout_style）
-      6 poses：立绘快速轮换 + 最后切到 happy / worried 两个对比
-      7 center：控制中心三张截图平移/切换
-      8 privacy：锁/盾牌图形 + “本机处理”文字
-      9 cta：结尾卡片，github.com/CFDCF/AIQuadPet + 下载 exe 提示
-      字幕：每个分镜底部烧录 `sub` 文本（白字 + 半透明深色底条）
-- [x] 背景音乐（已写在 make_promo.py 的 synth_bgm / build_audio 里）：用 numpy 合成一段柔和的循环和弦/琶音（无版权问题），音量约 -24 dB，配音时自动压低（ducking），结尾淡出
-- [x] 合成：配音按分镜顺序拼接对齐画面 + BGM 混音 → mp4
-- [x] 检查：ffprobe 时长/编码；抽 5–6 帧截图逐一看画面和字幕没有错位、截断；确认音画同步
-- [x] 交付：把 PROGRESS.md 状态改成 DONE；`promo/build/`、`promo/out/` 已加入 .gitignore（mp4 不进仓库）；
-      脚本（script.py, make_voice.py, make_promo.py, tts.ps1）可以提交到 main 并 push（git 身份已配置为 CFDCF，push 用凭据管理器里的 CFDCF）
-      用 SendUserFile 把 mp4 发给用户并简短说明
+## 竖版短视频：已完成
+- [x] 文案：`promo/short_script.py`（8 个节拍：hook, pet, brands, rings, card, montage, mood, cta）
+- [x] 配音：`python promo/make_short_voice.py` → `promo/build/short/voice_<id>.wav` + `words_<id>.json`（逐词时间戳），共约 36 秒
+- [x] 画面：`promo/make_short.py`（逐句大字幕、缩放冲击切镜、粒子爆发、圆环变红、蒙太奇快切、开心/委屈对比、搜索框打字动画；
+      原创 124bpm 背景音乐 + 合成音效，人声出现时自动压低音乐）。`--stills` 出每个节拍静帧，已逐一检查并修正遮挡。
+
+## 竖版短视频：待完成
+- [x] 渲染：`python promo/make_short.py` → `promo/out/AIQuadPet_short.mp4`
+- [x] 检查：ffprobe（1080×1920、时长约 37 秒、有音轨）；从成片抽 8–10 帧检查画面和字幕；确认音画同步
+- [x] 提交 promo/ 下的新脚本（short_script.py, make_short_voice.py, make_short.py, PROGRESS.md）到 main 并 push
+      （git 身份已是 CFDCF；提交信息末尾加 `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`）
+- [x] 用 SendUserFile 把 **AIQuadPet_short.mp4**（不是旧的横版）发给用户，说明时长、结构、配音是晓伊；然后把本文件状态改为 DONE
 
 ## 约束
 - 不要改动桌宠程序代码；不要结束 ChatGPT.exe / codex.exe
-- 提交信息末尾加：Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 - 用中文和用户交流
