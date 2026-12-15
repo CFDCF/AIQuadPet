@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
@@ -814,6 +815,91 @@ class TestRenderer(unittest.TestCase):
         self.assertFalse(res.ok)
         self.assertEqual(len(calls), 1)
         self.assertIn("28s", res.error)
+
+    def test_codex_cli_hang_is_killed_at_deadline(self):
+        import time
+        import providers
+
+        # A CLI that never prints anything: without the watchdog readline() would block forever.
+        hang = [sys.executable, "-c", "import time; time.sleep(30)"]
+        real_popen = providers.subprocess.Popen
+
+        def fake_popen(cmd, **kw):
+            return real_popen(hang, **kw)
+
+        with mock.patch.object(providers.subprocess, "Popen", side_effect=fake_popen):
+            t0 = time.monotonic()
+            with self.assertRaises(providers.ProviderError):
+                providers._fetch_codex_via_cli("codex.exe", timeout=1.5)
+            self.assertLess(time.monotonic() - t0, 8.0)
+
+    def test_running_blocker_uses_process_snapshot(self):
+        from win_utils import running_blocker, running_exe_names
+
+        if not sys.platform.startswith("win"):
+            self.skipTest("Windows only")
+        names = running_exe_names()
+        me = Path(sys.executable).name.lower()
+        self.assertIn(me, names)
+        self.assertEqual(running_blocker([me.upper(), "definitely-not-running.exe"]), me)
+        self.assertIsNone(running_blocker(["definitely-not-running.exe"]))
+        self.assertIsNone(running_blocker([]))
+
+    def test_poll_loop_slow_provider_does_not_block_others_and_single_poller(self):
+        import threading
+        import time
+        from types import SimpleNamespace
+
+        import ai_quad_pet
+        from providers import ServiceQuota
+
+        calls: dict[str, int] = {"codex": 0, "claude": 0, "antigravity": 0, "deepseek": 0}
+        release_slow = threading.Event()
+
+        def make_fetch(key, slow=False):
+            def fetch(_cfg):
+                calls[key] += 1
+                if slow:
+                    release_slow.wait(10)
+                return ServiceQuota(key=key, name=key, ok=True, status="live", outer_pct=50.0, inner_pct=50.0, headline="ok")
+            return fetch
+
+        app = SimpleNamespace(
+            cfg={"refresh_seconds": 30, "claude_refresh_seconds": 120},
+            demo_mode=False, q=__import__("queue").Queue(),
+            stop_event=threading.Event(), refresh_event=threading.Event(),
+            quotas={}, _last_logged={}, _next_poll={k: 0.0 for k in calls},
+        )
+        app._next_reset_wakeup = lambda key, d: 0.3  # re-poll fast so we can count rounds
+        app._finish_poll = lambda key, fut: ai_quad_pet.App._finish_poll(app, key, fut)
+        app.poll_loop = lambda: ai_quad_pet.App.poll_loop(app)
+        app._ensure_poller = lambda: ai_quad_pet.App._ensure_poller(app)
+
+        patches = [
+            mock.patch.object(ai_quad_pet, "fetch_codex", make_fetch("codex")),
+            mock.patch.object(ai_quad_pet, "fetch_claude", make_fetch("claude")),
+            mock.patch.object(ai_quad_pet, "fetch_antigravity", make_fetch("antigravity", slow=True)),
+            mock.patch.object(ai_quad_pet, "fetch_deepseek", make_fetch("deepseek")),
+        ]
+        for p in patches:
+            p.start()
+        try:
+            app._ensure_poller()
+            first = app._poll_thread
+            app._ensure_poller()
+            self.assertIs(app._poll_thread, first)  # no second poll thread
+            time.sleep(1.5)
+            # While antigravity is stuck, the others keep polling on their own schedule.
+            self.assertEqual(calls["antigravity"], 1)
+            self.assertGreaterEqual(calls["codex"], 3)
+            self.assertGreaterEqual(calls["deepseek"], 3)
+        finally:
+            release_slow.set()
+            app.stop_event.set()
+            app.refresh_event.set()
+            for p in patches:
+                p.stop()
+            app._poll_thread.join(5)
 
 
 if __name__ == "__main__":

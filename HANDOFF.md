@@ -22,7 +22,7 @@ It sits above the Windows taskbar and monitors live remaining quotas / balances 
 - **Project Root**: `E:\AIQuadPet`
 - **Python Interpreter**: `%LOCALAPPDATA%\Python\pythoncore-3.14-64\python.exe` (Python 3.14)
 - **Dependencies**: `Pillow`, `requests`, `cryptography`, `pystray`, `pyinstaller` (optional `curl_cffi`)
-- **Run Unit Tests (currently 20/20 passing)**:
+- **Run Unit Tests (currently 23/23 passing)**:
   ```powershell
   Set-Location 'E:\AIQuadPet'
   python -m unittest discover -s tests -v
@@ -59,7 +59,7 @@ It sits above the Windows taskbar and monitors live remaining quotas / balances 
 | `codex_sidebar_card.py` | 805 | Native Win32 `WS_CHILD` / owned-layered (`UpdateLayeredWindow` `AC_SRC_ALPHA`) `34×133` card tracking `ChatGPT.exe` / `Codex.exe` sidebar height & DPI (`outer=5h`, `inner=weekly`) |
 | `config_store.py` | 167 | Runtime paths (`BASE_DIR` vs `_MEIPASS`), `DEFAULT_CONFIG`, UTF-8 BOM-safe `load_config` / atomic `save_config`, `redact_config`, rotating log (`256KB × 2`), HKCU `Run` autostart |
 | `win_utils.py` | 341 | Isolated `WinDLL("user32")` work-area lookup, client-rect DPI-aware `FullscreenWatcher`, `running_blocker`, `.cur` generator, `kill_other_instances` |
-| `tests/test_core.py` | 806 | 20 unit & headless Tkinter/Win32 integration tests across providers, renderer, gallery, menu, sidebar card, physics, and work-area |
+| `tests/test_core.py` | ~900 | 23 unit & headless Tkinter/Win32 integration tests across providers, renderer, gallery, menu, sidebar card, physics, and work-area |
 
 ### Assets & Runtime State
 - `assets/cutout_*.png`: **28 transparent RGBA chibi stickers** + `assets/pet.ico` + `assets/open_hand.cur`.
@@ -126,7 +126,16 @@ All 16 new character sprites follow consistent chest/waist-up 2-head-tall big-he
    - `merge_quota_update` preserves last live reading across up to `2` consecutive `error` / `offline` polls (`status="partial"`), while applying `unconfigured` immediately.
 5. **PyInstaller Hidden Import**:
    - `claude_brimdeck.py` imports `AESGCM` inside a function, so `--hidden-import cryptography.hazmat.primitives.ciphers.aead` is mandatory when bundling.
-6. **Current Polling & Config Values (`config.json` defaults)**:
+6. **Idle CPU budget (measured ~2% of one core with live polling, was ~4%)**:
+   - 1 ms timer resolution (`timeBeginPeriod`) is held **only while the pet animates** (`pet_window.set_hires_timer`, driven from `animate()`); never call it globally at startup again.
+   - `PetWindow.draw()` re-sets the canvas image / coords only when they actually change; re-setting the same image repaints the whole layered window every 100 ms.
+   - `CodexSidebarCardController` keeps a pid→exe cache across ticks (`PID_CACHE_TTL` 30 s) and ticks every `IDLE_INTERVAL_MS` (1.5 s) instead of 250 ms while Codex is not running or the card is off.
+   - `running_blocker` uses one Toolhelp snapshot (`win_utils.running_exe_names`) instead of opening every process.
+7. **Polling robustness**:
+   - `poll_loop` keeps per-provider in-flight futures: a slow provider (agy up to 28 s) never delays the others. Start it only through `App._ensure_poller()` (single thread, also when leaving demo mode).
+   - `_fetch_codex_via_cli` has a kill watchdog at the deadline; `readline()` would otherwise block forever if the CLI hangs silently.
+   - HTTP calls reuse a per-thread `requests.Session` (`providers._session`).
+8. **Current Polling & Config Values (`config.json` defaults)**:
    - `refresh_seconds = 30`, `claude_refresh_seconds = 120` (both floor-clamped at `>= 30s`), `bubble_hide_delay = 1.0`, `bubble_mode = "hover"`.
 
 ---

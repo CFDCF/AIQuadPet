@@ -13,6 +13,7 @@ import logging
 import math
 import os
 import sys
+import time
 import tkinter as tk
 from typing import TYPE_CHECKING
 
@@ -159,6 +160,9 @@ def render_codex_sidebar_card(
 class CodexSidebarCardController:
     """Native OS-owned layered Codex sidebar usage card rendered with Win32 UpdateLayeredWindow (AC_SRC_ALPHA)."""
 
+    PID_CACHE_TTL = 30.0
+    IDLE_INTERVAL_MS = 1500
+
     def __init__(self, app: "App", root: tk.Tk, interval_ms: int = 250):
         self.app = app
         self.root = root
@@ -176,6 +180,9 @@ class CodexSidebarCardController:
         self._wndproc_ref = None
         self._winevent_cb_ref = None
         self._hooks: list[int] = []
+        # pid -> lowercase exe path, kept across ticks (cleared every PID_CACHE_TTL s to survive pid reuse)
+        self._pid_exe_cache: dict[int, str] = {}
+        self._pid_cache_at = 0.0
 
         if IS_WIN:
             self._init_win32()
@@ -443,7 +450,11 @@ class CodexSidebarCardController:
     def _find_codex_host(self, diag: bool = False) -> tuple[int, tuple[int, int, int, int, int]] | None:
         u = self._u
         me_pid = os.getpid()
-        pid_cache: dict[int, str] = {}
+        now_m = time.monotonic()
+        if now_m - self._pid_cache_at > self.PID_CACHE_TTL:
+            self._pid_exe_cache.clear()
+            self._pid_cache_at = now_m
+        pid_cache = self._pid_exe_cache
         candidates: list[int] = []
         skipped_diag: list[tuple] = []
         total_w = 0
@@ -708,7 +719,10 @@ class CodexSidebarCardController:
         except Exception as exc:  # noqa: BLE001
             log.warning("codex sidebar card tick error: %s", exc)
         if not self.closed:
-            self._timer_id = self.root.after(self.interval_ms, self._tick)
+            # Codex not running (or card disabled): look again far less often.
+            idle = self._last_state == "waiting" or not self.app.cfg.get("codex_sidebar_card", True)
+            delay = max(self.interval_ms, self.IDLE_INTERVAL_MS) if idle else self.interval_ms
+            self._timer_id = self.root.after(delay, self._tick)
 
     def _tick_once(self):
         if not self.app.cfg.get("codex_sidebar_card", True):

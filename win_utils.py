@@ -298,19 +298,64 @@ def running_exe_paths() -> list[str]:
     return paths
 
 
+def running_exe_names() -> set[str]:
+    """Return lowercase exe basenames of all running processes.
+
+    Uses a single Toolhelp snapshot instead of opening every process, so it is
+    ~10x cheaper than running_exe_paths() and fine to call every few seconds.
+    """
+    if not IS_WIN:
+        return set()
+    import ctypes
+    from ctypes import wintypes
+
+    class PROCESSENTRY32W(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", wintypes.LONG),
+            ("dwFlags", wintypes.DWORD),
+            ("szExeFile", wintypes.WCHAR * 260),
+        ]
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    k32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    k32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+    snap = k32.CreateToolhelp32Snapshot(0x00000002, 0)  # TH32CS_SNAPPROCESS
+    if not snap or snap == wintypes.HANDLE(-1).value:
+        raise OSError("CreateToolhelp32Snapshot failed")
+    names: set[str] = set()
+    try:
+        entry = PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+        ok = k32.Process32FirstW(snap, ctypes.byref(entry))
+        while ok:
+            names.add(entry.szExeFile.lower())
+            ok = k32.Process32NextW(snap, ctypes.byref(entry))
+    finally:
+        k32.CloseHandle(snap)
+    return names
+
+
 def running_blocker(names: list[str]) -> str | None:
     """Return blocking executable basename if any configured blocker (e.g. PotPlayer) is running."""
     if not IS_WIN or not names:
         return None
     targets = {str(x).lower() for x in names if x}
     try:
-        for path in running_exe_paths():
-            exe = path.rsplit("\\", 1)[-1]
-            if exe in targets:
-                return exe
+        hits = targets & running_exe_names()
     except OSError:
         return None
-    return None
+    return min(hits) if hits else None
 
 
 def kill_other_instances(script_name: str = "ai_quad_pet.py") -> None:

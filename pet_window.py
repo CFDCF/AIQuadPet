@@ -46,6 +46,31 @@ SERVICE_COLORS = {
 }
 
 
+_HIRES_TIMER_ON = False
+
+
+def set_hires_timer(on: bool) -> bool:
+    """Ask Windows for 1 ms timer resolution only while animating.
+
+    The 8 ms (120 fps) squash ticks need it, but holding it permanently keeps the whole
+    process (and the system timer) waking far more often than an idle pet needs.
+    Returns the new state.
+    """
+    global _HIRES_TIMER_ON
+    on = bool(on)
+    if not IS_WIN or on == _HIRES_TIMER_ON:
+        return _HIRES_TIMER_ON
+    try:
+        import ctypes
+
+        winmm = ctypes.WinDLL("winmm")
+        (winmm.timeBeginPeriod if on else winmm.timeEndPeriod)(1)
+        _HIRES_TIMER_ON = on
+    except Exception:  # noqa: BLE001
+        pass
+    return _HIRES_TIMER_ON
+
+
 def cubic_bezier(p: float, x1: float = 0.34, y1: float = 1.56, x2: float = 0.64, y2: float = 1.0) -> float:
     """CSS cubic-bezier solved via Newton iteration (allows >1.0 overshoot for jelly rebound)."""
     if p <= 0.0:
@@ -758,9 +783,15 @@ class PetWindow:
 
         if self._char_item is None:
             self._char_item = self.cv.create_image(px, py, image=photo, anchor="s", tags=("pet",))
+            self._char_pos = (px, py)
         else:
-            self.cv.itemconfigure(self._char_item, image=photo)
-            self.cv.coords(self._char_item, px, py)
+            # Touch the canvas only when something changed: re-setting the same image makes Tk
+            # repaint the whole layered window, which is most of the idle CPU cost.
+            if photo is not self._img_ref:
+                self.cv.itemconfigure(self._char_item, image=photo)
+            if (px, py) != getattr(self, "_char_pos", None):
+                self.cv.coords(self._char_item, px, py)
+                self._char_pos = (px, py)
         self._img_ref = photo
 
         # Hover detail card above the pet (BrimDeck Dynamic Island morph + staggered fade)
@@ -1040,6 +1071,7 @@ class PetWindow:
 
         bub_anim = (self._bub_p != self._bub_to) or (0.0 < self._bub_p < 1.0)
         busy = self.busy(now) or self.jump > 0.0 or self._drag is not None or bub_anim
+        set_hires_timer(busy)
         nxt = 8 if busy else 100
         spent = int((time.time() - now) * 1000)
         self.root.after(max(1, nxt - spent), self.animate)

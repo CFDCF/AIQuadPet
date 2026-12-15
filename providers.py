@@ -16,6 +16,7 @@ from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import threading
 import time
 from typing import Any
 
@@ -146,10 +147,22 @@ def fmt_countdown(
     return f"{max(1, rem_m)}分"
 
 
-def _http_get_with_headers(url: str, headers: dict, timeout: int = 20) -> tuple[int, str, dict[str, str]]:
-    import requests
+_HTTP_LOCAL = threading.local()
 
-    resp = requests.get(url, headers=headers, timeout=timeout, allow_redirects=False)
+
+def _session():
+    """Per-thread requests.Session, so repeated polls reuse the TLS connection."""
+    sess = getattr(_HTTP_LOCAL, "session", None)
+    if sess is None:
+        import requests
+
+        sess = requests.Session()
+        _HTTP_LOCAL.session = sess
+    return sess
+
+
+def _http_get_with_headers(url: str, headers: dict, timeout: int = 20) -> tuple[int, str, dict[str, str]]:
+    resp = _session().get(url, headers=headers, timeout=timeout, allow_redirects=False)
     lower_hdrs = {str(k).lower(): str(v) for k, v in resp.headers.items()}
     return resp.status_code, resp.text, lower_hdrs
 
@@ -163,9 +176,7 @@ def _http_get(url: str, headers: dict, browser_like: bool = False, timeout: int 
             return resp.status_code, resp.text
         except ImportError:
             pass
-    import requests
-
-    resp = requests.get(url, headers=headers, timeout=timeout)
+    resp = _session().get(url, headers=headers, timeout=timeout)
     return resp.status_code, resp.text
 
 
@@ -354,6 +365,11 @@ def _fetch_codex_via_cli(exe: str, timeout: float = 15.0) -> dict:
         encoding="utf-8",
         creationflags=CREATE_NO_WINDOW,
     )
+    # readline() blocks, so the deadline checks below cannot fire if the CLI hangs without
+    # printing anything. Killing the process at the deadline unblocks readline with EOF.
+    watchdog = threading.Timer(timeout, proc.kill)
+    watchdog.daemon = True
+    watchdog.start()
     try:
         assert proc.stdin is not None and proc.stdout is not None
         req1 = {"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "ai_quad_pet", "title": "AI Quad Pet", "version": "1.0.0"}}}
@@ -398,8 +414,14 @@ def _fetch_codex_via_cli(exe: str, timeout: float = 15.0) -> dict:
                 return msg.get("result") or {}
         raise ProviderError("读取 Codex 额度超时")
     finally:
+        watchdog.cancel()
         try:
             proc.kill()
+        except Exception:  # noqa: BLE001
+            pass
+        # Reap the process and close the pipes so a poll every 30 s doesn't leak handles.
+        try:
+            proc.communicate(timeout=3)
         except Exception:  # noqa: BLE001
             pass
 

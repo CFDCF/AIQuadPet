@@ -127,7 +127,7 @@ class App:
             self.start_tray()
 
         if not self.demo_mode:
-            threading.Thread(target=self.poll_loop, daemon=True).start()
+            self._ensure_poller()
 
         self.root.after(200, self.process_queue)
         self.root.after(1200, self.check_fullscreen)
@@ -236,6 +236,9 @@ class App:
             "antigravity": fetch_antigravity,
             "deepseek": fetch_deepseek,
         }
+        # Each provider runs on its own schedule: a slow one (agy can take up to 28 s) never
+        # delays the others, because finished futures are collected as soon as they complete.
+        in_flight: dict[concurrent.futures.Future, str] = {}
         with concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="poll") as pool:
             while not self.stop_event.is_set():
                 if self.demo_mode:
@@ -243,42 +246,54 @@ class App:
                     self.refresh_event.clear()
                     continue
 
+                for fut in [f for f in in_flight if f.done()]:
+                    self._finish_poll(in_flight.pop(fut), fut)
+
                 now_m = time.monotonic()
-                due = [k for k in SERVICE_ORDER if now_m >= self._next_poll.get(k, 0.0)]
+                busy = set(in_flight.values())
+                due = [k for k in SERVICE_ORDER if k not in busy and now_m >= self._next_poll.get(k, 0.0)]
                 if due:
                     cfg_snap = dict(self.cfg)
-                    fut_map = {pool.submit(fetchers[k], cfg_snap): k for k in due}
-                    for fut in concurrent.futures.as_completed(fut_map):
-                        if self.stop_event.is_set():
-                            break
-                        key = fut_map[fut]
-                        try:
-                            q = fut.result()
-                            sig = (q.ok, q.status, q.headline)
-                            if (not q.ok) or sig != self._last_logged.get(key):
-                                log.info("poll %s: ok=%s status=%s headline=%s", key, q.ok, q.status, q.headline)
-                                self._last_logged[key] = sig
-                            else:
-                                log.debug("poll %s: ok=%s status=%s headline=%s", key, q.ok, q.status, q.headline)
-                            self.q.put(("quota", key, q))
-                        except Exception as exc:  # noqa: BLE001
-                            log.warning("poll %s error: %s", key, exc)
-                            self.q.put(("quota", key, ServiceQuota(
-                                key=key, name=SERVICE_NAMES[key], ok=False, status="error",
-                                error=str(exc), headline="读取失败",
-                                updated_at=dt.datetime.now(dt.timezone.utc),
-                            )))
-                        base_wait = (
-                            max(30, int(self.cfg.get("claude_refresh_seconds") or 120))
-                            if key == "claude"
-                            else max(30, int(self.cfg.get("refresh_seconds") or 30))
-                        )
-                        self._next_poll[key] = time.monotonic() + self._next_reset_wakeup(key, float(base_wait))
+                    for k in due:
+                        fut = pool.submit(fetchers[k], cfg_snap)
+                        fut.add_done_callback(lambda _f: self.refresh_event.set())
+                        in_flight[fut] = k
 
-                soonest = min(self._next_poll.values()) - time.monotonic()
-                sleep_for = max(1.0, min(15.0, soonest))
-                self.refresh_event.wait(sleep_for)
+                idle_keys = [k for k in SERVICE_ORDER if k not in in_flight.values()]
+                soonest = min((self._next_poll[k] for k in idle_keys), default=now_m + 15.0) - time.monotonic()
+                self.refresh_event.wait(max(0.2, min(15.0, soonest)))
                 self.refresh_event.clear()
+
+    def _finish_poll(self, key: str, fut: concurrent.futures.Future) -> None:
+        try:
+            q = fut.result()
+            sig = (q.ok, q.status, q.headline)
+            if (not q.ok) or sig != self._last_logged.get(key):
+                log.info("poll %s: ok=%s status=%s headline=%s", key, q.ok, q.status, q.headline)
+                self._last_logged[key] = sig
+            else:
+                log.debug("poll %s: ok=%s status=%s headline=%s", key, q.ok, q.status, q.headline)
+            self.q.put(("quota", key, q))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("poll %s error: %s", key, exc)
+            self.q.put(("quota", key, ServiceQuota(
+                key=key, name=SERVICE_NAMES[key], ok=False, status="error",
+                error=str(exc), headline="读取失败",
+                updated_at=dt.datetime.now(dt.timezone.utc),
+            )))
+        base_wait = (
+            max(30, int(self.cfg.get("claude_refresh_seconds") or 120))
+            if key == "claude"
+            else max(30, int(self.cfg.get("refresh_seconds") or 30))
+        )
+        self._next_poll[key] = time.monotonic() + self._next_reset_wakeup(key, float(base_wait))
+
+    def _ensure_poller(self) -> None:
+        """Start the single background poll thread if it is not already running."""
+        t = getattr(self, "_poll_thread", None)
+        if t is None or not t.is_alive():
+            self._poll_thread = threading.Thread(target=self.poll_loop, name="poll-loop", daemon=True)
+            self._poll_thread.start()
 
     def process_queue(self):
         try:
@@ -456,7 +471,7 @@ class App:
         else:
             self.quotas = {k: ServiceQuota(key=k, name=SERVICE_NAMES[k], headline="读取中…") for k in SERVICE_ORDER}
             self.pet.invalidate_cache()
-            threading.Thread(target=self.poll_loop, daemon=True).start()
+            self._ensure_poller()
             self.request_refresh(manual=False)
         if self.tray:
             self.tray.update_menu()
@@ -483,8 +498,11 @@ class App:
             return
         self.cfg["deepseek_api_key"] = val.strip()
         save_config(self.cfg)
-        self.demo_mode = False
-        self.request_refresh(manual=True)
+        if self.demo_mode:
+            # Leave demo mode properly: reset sample data and make sure the poller is running.
+            self.toggle_demo_mode()
+        else:
+            self.request_refresh(manual=True)
 
     def reset_deepseek_stats(self):
         reset_deepseek_tracker()
@@ -577,12 +595,7 @@ def main() -> int:
                     dpi_info = "SystemAware"
                 except Exception:  # noqa: BLE001
                     dpi_info = "fallback"
-        try:
-            import ctypes
-
-            ctypes.windll.winmm.timeBeginPeriod(1)
-        except Exception:  # noqa: BLE001
-            pass
+        # 1 ms timer resolution is requested by PetWindow only while it animates (see set_hires_timer).
 
     setup_logging()
     log.info("start pid=%s ppid=%s demo=%s dpi=%s", os.getpid(), os.getppid(), "--demo" in sys.argv, dpi_info)
