@@ -564,6 +564,9 @@ def b_mood(img, t, d, words, T):
     img.alpha_composite(layer)
 
 
+REPO_URL = "github.com/CFDCF/AIQuadPet"
+
+
 def b_cta(img, t, d, words, T):
     rising_hearts(img, T, t)
     im = scaled(pet("chin", "dock", 300), 1.55)
@@ -587,6 +590,19 @@ def b_cta(img, t, d, words, T):
         ax, ay = W - 250, y0 - 40 + 14 * math.sin(t * 9)
         dr.rectangle((ax - 12, ay - 110, ax + 12, ay - 40), fill=ACCENT + (int(255 * a),))
         dr.polygon([(ax - 44, ay - 46), (ax + 44, ay - 46), (ax, ay + 6)], fill=ACCENT + (int(255 * a),))
+    # repo link pill: appears with the search bar and stays to the end, so viewers can screenshot it
+    a2 = ease_out(seg(t, t_gh + 1.2, t_gh + 1.6))
+    if a2 > 0:
+        f = font(52)
+        tw = dr.textlength(REPO_URL, font=f)
+        y = 1222 + (1 - a2) * 30
+        x0, x1 = CX - tw / 2 - 40 - 34, CX + tw / 2 + 40 - 34 + 68
+        dr.rounded_rectangle((x0, y - 44, x1, y + 44), 44, fill=(14, 16, 26, int(225 * a2)),
+                             outline=ACCENT + (int(255 * a2),), width=4)
+        gx = x0 + 52  # simple link glyph: two interlocked rings
+        for dx in (-11, 11):
+            dr.ellipse((gx + dx - 16, y - 11, gx + dx + 16, y + 11), outline=(255, 255, 255, int(255 * a2)), width=5)
+        dr.text((gx + 46, y), REPO_URL, font=f, fill=(255, 255, 255, int(255 * a2)), anchor="lm")
     img.alpha_composite(layer)
     t_q = word_time(words, "评论", d - 2.0)
     if t > t_q - 0.3:
@@ -605,7 +621,7 @@ def load_beats():
         info = json.loads((SRC / f"words_{b['id']}.json").read_text(encoding="utf-8"))
         d = LEAD + info["duration"] + GAP
         if b["id"] == "cta":
-            d += 1.0
+            d += 1.8  # hold the end card (repo link) a little longer
         out.append((b, start, d, info["words"]))
         start += d
     return out
