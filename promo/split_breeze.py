@@ -121,6 +121,9 @@ def main(src: str) -> None:
                 t = voiced[-1][1]
             words.append({"text": text, "start": round(t - clip_start, 3), "end": None})
             acc += w
+        clip = clip.copy()
+        nf = min(len(clip), int(0.04 * SR))
+        clip[-nf:] *= np.linspace(1, 0, nf)  # 40 ms fade so a hard stop never clicks
         with wave.open(str(OUT / f"voice_{beat['id']}.wav"), "wb") as wf:
             wf.setnchannels(1)
             wf.setsampwidth(2)

@@ -50,29 +50,111 @@ WHITE = (255, 255, 255)
 
 # ------------------------------------------------------------------ background & helpers
 
-def _bg() -> Image.Image:
+# Per-beat colour themes: (gradient top, gradient bottom, glow 1, glow 2)
+THEMES = {
+    "hook": ((92, 18, 40), (16, 6, 18), (255, 70, 90), (255, 150, 60)),
+    "pet": ((60, 30, 120), (10, 8, 30), (160, 110, 255), (255, 110, 190)),
+    "brands": ((20, 40, 112), (6, 10, 30), (80, 140, 255), (120, 220, 255)),
+    "rings": ((10, 70, 92), (6, 14, 26), (60, 220, 200), (120, 170, 255)),
+    "card": ((40, 32, 100), (8, 8, 26), (110, 130, 255), (210, 120, 255)),
+    "montage": ((84, 22, 100), (12, 6, 28), (255, 90, 200), (90, 200, 255)),
+    "mood": ((96, 46, 76), (16, 10, 24), (255, 170, 90), (120, 170, 255)),
+    "cta": ((96, 66, 16), (16, 10, 8), (255, 200, 60), (255, 110, 170)),
+}
+
+
+@lru_cache(maxsize=16)
+def gradient(theme: str) -> Image.Image:
+    top_, bot_, *_ = THEMES[theme]
     y = np.linspace(0, 1, H)[:, None, None]
-    top, bot = np.array((30, 26, 64), float), np.array((8, 10, 22), float)
-    arr = (top + (bot - top) * y) * np.ones((1, W, 1))
+    top, bot = np.array(top_, float), np.array(bot_, float)
+    arr = (top + (bot - top) * y ** 0.8) * np.ones((1, W, 1))
     return Image.fromarray(arr.astype(np.uint8), "RGB").convert("RGBA")
 
 
-BG = _bg()
-
-
-@lru_cache(maxsize=8)
+@lru_cache(maxsize=64)
 def blob(color: tuple, r: int, a: int) -> Image.Image:
     im = Image.new("RGBA", (r * 4, r * 4), (0, 0, 0, 0))
     ImageDraw.Draw(im).ellipse((r, r, r * 3, r * 3), fill=color + (a,))
     return im.filter(ImageFilter.GaussianBlur(r * 0.5))
 
 
-def background(T: float) -> Image.Image:
-    img = BG.copy()
-    # Two slow drifting glows keep the frame alive even on still beats.
-    b1, b2 = blob((90, 110, 255), 300, 70), blob((255, 100, 170), 240, 45)
-    img.alpha_composite(b1, (int(-200 + 120 * math.sin(T * 0.6)), int(300 + 80 * math.cos(T * 0.5))))
-    img.alpha_composite(b2, (int(500 + 100 * math.cos(T * 0.7)), int(900 + 120 * math.sin(T * 0.4))))
+def _rays(n=18, size=1500, alpha=30) -> Image.Image:
+    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    c = size / 2
+    for i in range(n):
+        a0 = i * 2 * math.pi / n
+        a1 = a0 + math.pi / n * 0.55
+        d.polygon([(c, c), (c + math.cos(a0) * size, c + math.sin(a0) * size), (c + math.cos(a1) * size, c + math.sin(a1) * size)],
+                  fill=(255, 255, 255, alpha))
+    # fade the rays out towards the edges
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).ellipse((0, 0, size, size), fill=255)
+    mask = mask.filter(ImageFilter.GaussianBlur(size * 0.18))
+    im.putalpha(Image.fromarray((np.array(im.getchannel("A"), float) * np.array(mask, float) / 255).astype(np.uint8)))
+    return im
+
+
+RAYS = _rays()
+
+
+def _marquee() -> Image.Image:
+    f = font(210)
+    text = "AI QUAD PET  ·  AI QUAD PET  ·  "
+    d0 = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
+    w = int(d0.textlength(text, font=f))
+    im = Image.new("RGBA", (w * 2, 280), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    for k in range(2):
+        d.text((k * w, 10), text, font=f, fill=(255, 255, 255, 0), stroke_width=3, stroke_fill=(255, 255, 255, 34))
+    return im, w
+
+
+MARQUEE, MARQUEE_W = _marquee()
+BOKEH = [(random.Random(100 + i).random(), random.Random(200 + i).random(), random.Random(300 + i).choice((40, 60, 80, 110)),
+          random.Random(400 + i).random()) for i in range(14)]
+HORIZON = 1240
+
+
+def grid_floor(img, T, color):
+    """Synthwave-style perspective grid scrolling towards the viewer."""
+    layer, d = tl(img)
+    vx = CX
+    for k in range(-9, 10):
+        x_bottom = vx + k * 260
+        d.line((vx + k * 18, HORIZON, x_bottom, H), fill=color + (55,), width=2)
+    phase = (T * 0.9) % 1.0
+    for k in range(12):
+        z = (k + phase) / 12
+        y = HORIZON + (H - HORIZON) * z ** 2.2
+        a = int(90 * z)
+        d.line((0, y, W, y), fill=color + (a,), width=2)
+    # horizon glow line
+    d.line((0, HORIZON, W, HORIZON), fill=color + (120,), width=3)
+    img.alpha_composite(layer)
+
+
+def background(T: float, theme: str = "pet") -> Image.Image:
+    _, _, g1, g2 = THEMES[theme]
+    img = gradient(theme).copy()
+    # rotating light rays behind the subject
+    rays = RAYS.rotate(T * 9 % 360, resample=Image.BILINEAR)
+    img.alpha_composite(rays, (int(CX - rays.width / 2), int(760 - rays.height / 2)))
+    # drifting glows
+    img.alpha_composite(blob(g1, 300, 80), (int(-260 + 140 * math.sin(T * 0.6)), int(220 + 90 * math.cos(T * 0.5))))
+    img.alpha_composite(blob(g2, 260, 60), (int(480 + 120 * math.cos(T * 0.7)), int(760 + 140 * math.sin(T * 0.4))))
+    # giant outlined marquee text, two rows scrolling in opposite directions
+    off = int(T * 140) % MARQUEE_W
+    img.alpha_composite(MARQUEE, (-off, 360))
+    img.alpha_composite(MARQUEE, (off - MARQUEE_W, 1560))
+    # bokeh circles with parallax
+    for x, y, r, sp in BOKEH:
+        col = g1 if sp > 0.5 else g2
+        px = x * W + 40 * math.sin(T * (0.3 + sp))
+        py = (y * H - T * (25 + 60 * sp)) % (H + 300) - 150
+        img.alpha_composite(blob(col, r, 50), (int(px - r * 2), int(py - r * 2)))
+    grid_floor(img, T, g2)
     return img
 
 
@@ -87,6 +169,59 @@ def sparkle_field(img, T, alpha=1.0):
         px, py = x * W, (y * H - T * (20 + 40 * p)) % H
         r = 1.5 + 2.5 * p
         d.ellipse((px - r, py - r, px + r, py + r), fill=(255, 255, 255, a))
+
+
+def star_shape(d, cx, cy, r, color, a):
+    pts = []
+    for k in range(8):
+        ang = k * math.pi / 4 - math.pi / 2
+        rr = r if k % 2 == 0 else r * 0.32
+        pts.append((cx + math.cos(ang) * rr, cy + math.sin(ang) * rr))
+    d.polygon(pts, fill=color + (int(a),))
+
+
+def twinkles(img, cx, cy, T, n=10, rad=340, seed=7, color=ACCENT):
+    """Stars orbiting and twinkling around a subject."""
+    layer, d = tl(img)
+    rnd = random.Random(seed)
+    for k in range(n):
+        ang = rnd.uniform(0, math.tau) + T * rnd.uniform(0.2, 0.6)
+        rr = rad * rnd.uniform(0.75, 1.1)
+        tw = 0.5 + 0.5 * math.sin(T * rnd.uniform(3, 6) + k)
+        star_shape(d, cx + math.cos(ang) * rr, cy + math.sin(ang) * rr * 0.8, 10 + 18 * tw, rnd.choice([color, WHITE, PINK]), 230 * tw)
+    img.alpha_composite(layer)
+
+
+def heart_shape(d, cx, cy, r, color, a):
+    d.ellipse((cx - r, cy - r * 0.6, cx, cy + r * 0.3), fill=color + (int(a),))
+    d.ellipse((cx, cy - r * 0.6, cx + r, cy + r * 0.3), fill=color + (int(a),))
+    d.polygon([(cx - r * 0.98, cy - r * 0.05), (cx + r * 0.98, cy - r * 0.05), (cx, cy + r)], fill=color + (int(a),))
+
+
+def rising_hearts(img, T, t, n=12, seed=41):
+    layer, d = tl(img)
+    rnd = random.Random(seed)
+    for k in range(n):
+        x0 = rnd.uniform(140, W - 140)
+        sp = rnd.uniform(220, 380)
+        phase = rnd.uniform(0, 3)
+        y = H - 300 - ((t + phase) * sp) % 1500
+        a = 200 * clamp((t * 3)) * clamp((y - 200) / 300)
+        heart_shape(d, x0 + 30 * math.sin(T * 2 + k), y, rnd.uniform(20, 36), rnd.choice([PINK, RED, (255, 170, 200)]), a)
+    img.alpha_composite(layer)
+
+
+def wipe(img, t, theme):
+    """Two slanted colour bars sweep across on every cut."""
+    p = seg(t, 0, 0.32)
+    if p >= 1:
+        return
+    _, _, g1, g2 = THEMES[theme]
+    layer, d = tl(img)
+    for k, col in enumerate((g1, g2)):
+        x = -700 + (W + 1400) * ease_in_out(clamp(p * 1.25 - k * 0.18))
+        d.polygon([(x - 260, 0), (x + 140, 0), (x - 260 + 140 - 400 + 400, H), (x - 660, H)], fill=col + (230,))
+    img.alpha_composite(layer)
 
 
 def paste_c(dst, im, cx, cy, a=1.0):
@@ -286,6 +421,9 @@ def b_pet(img, t, d, words, T):
         dt = t - 0.55
         sq = math.exp(-dt * 6) * math.sin(dt * 24) * 0.2
     y = -400 + (floor + 400) * (p * p) if p < 1 else floor
+    if p >= 1:
+        sq += 0.02 * math.sin(T * 5)  # idle breathing
+        twinkles(img, CX, floor - 300, T, n=12, rad=380, seed=8)
     im = im.resize((int(im.width * k * (1 + sq)), int(im.height * k * (1 - sq))), Image.BILINEAR)
     img.alpha_composite(im, (int(CX - im.width / 2), int(y - im.height)))
     burst(img, CX, floor - 60, seg(t, 0.55, 1.4), n=26, seed=3, spread=420)
@@ -299,37 +437,41 @@ def b_pet(img, t, d, words, T):
 BRAND_WORDS = ["Codex", "Claude", "Gemini", "DeepSeek"]
 
 
+def _tile(key, name, col, fill, s_pct):
+    sz = 400
+    im = Image.new("RGBA", (sz, sz), (0, 0, 0, 0))
+    dr = ImageDraw.Draw(im)
+    dr.rounded_rectangle((10, 10, sz - 10, sz - 10), 44, fill=(26, 28, 58, 245), outline=col + (255,), width=7)
+    q = DEMO[key]
+    r, cx, rc = 96, sz / 2, sz / 2 - 30
+    dr.ellipse((cx - r, rc - r, cx + r, rc + r), outline=(60, 64, 96, 255), width=18)
+    dr.arc((cx - r, rc - r, cx + r, rc + r), -90, -90 + 360 * q.outer_pct / 100 * fill, fill=col + (255,), width=18)
+    f = font(52)
+    pct = f"{q.outer_pct * fill:.0f}%"
+    dr.text((cx - dr.textlength(pct, font=f) / 2, rc - 34), pct, font=f, fill=WHITE + (255,))
+    f2 = font(46)
+    dr.text((cx - dr.textlength(name, font=f2) / 2, sz - 112), name, font=f2, fill=col + (255,))
+    return im
+
+
 def b_brands(img, t, d, words, T):
     keys = ("codex", "claude", "antigravity", "deepseek")
     names = ("Codex", "Claude", "Gemini", "DeepSeek")
-    layer, dr = tl(img)
     for i, (key, name) in enumerate(zip(keys, names)):
         t0 = word_time(words, BRAND_WORDS[i], 0.3 + i * 0.5) - 0.05
-        p = seg(t, t0, t0 + 0.35)
+        p = seg(t, t0, t0 + 0.4)
         if p <= 0:
             continue
-        s = back_out(p, 2.4)
         col = BRANDS[i][1]
         gx, gy = (i % 2), (i // 2)
-        cx, cy = CX + (gx - 0.5) * 430, 520 + gy * 430
-        w2, h2 = 190 * s, 190 * s
-        dr.rounded_rectangle((cx - w2, cy - h2, cx + w2, cy + h2), int(40 * s), fill=(28, 30, 58, 240), outline=col + (255,), width=6)
-        q = DEMO[key]
+        cx, cy = CX + (gx - 0.5) * 430, 540 + gy * 430
         fill = ease_out(seg(t, t0 + 0.2, t0 + 1.0))
-        r = 95 * s
-        rc = cy - 30 * s
-        dr.ellipse((cx - r, rc - r, cx + r, rc + r), outline=(60, 64, 96, 255), width=int(18 * s) or 1)
-        dr.arc((cx - r, rc - r, cx + r, rc + r), -90, -90 + 360 * q.outer_pct / 100 * fill, fill=col + (255,), width=int(18 * s) or 1)
-        f = font(max(10, int(50 * s)))
-        pct = f"{q.outer_pct * fill:.0f}%"
-        dr.text((cx - dr.textlength(pct, font=f) / 2, rc - 32 * s), pct, font=f, fill=WHITE + (255,))
-        f2 = font(max(10, int(44 * s)))
-        dr.text((cx - dr.textlength(name, font=f2) / 2, cy + 90 * s), name, font=f2, fill=col + (255,))
-    img.alpha_composite(layer)
-    for i in range(4):
-        t0 = word_time(words, BRAND_WORDS[i], 0.3 + i * 0.5)
-        gx, gy = (i % 2), (i // 2)
-        burst(img, CX + (gx - 0.5) * 430, 520 + gy * 430, seg(t, t0, t0 + 0.6), n=12, color=BRANDS[i][1], seed=10 + i, spread=260)
+        tile = _tile(key, name, col, fill, 1)
+        s_ = back_out(p, 2.4) * (1 + 0.025 * math.sin(T * 6 + i))  # pop in, then gently pulse
+        ang = (1 - ease_out(p)) * (-35 if gx == 0 else 35) + 2.5 * math.sin(T * 2 + i)
+        tile = tile.resize((max(1, int(tile.width * s_)), max(1, int(tile.height * s_))), Image.BILINEAR).rotate(ang, resample=Image.BILINEAR, expand=True)
+        paste_c(img, tile, cx, cy + 8 * math.sin(T * 3 + i * 1.3))
+        burst(img, cx, cy, seg(t, t0 + 0.05, t0 + 0.65), n=14, color=col, seed=10 + i, spread=280)
 
 
 def b_rings(img, t, d, words, T):
@@ -342,6 +484,10 @@ def b_rings(img, t, d, words, T):
     ox = int(CX - big.width / 2)
     oy = int(980 - big.height)
     shake = 10 * math.sin(t * 60) * (1 - seg(t, red_t, red_t + 0.4)) if t > red_t else 0
+    if t > red_t:
+        pulse = 0.5 + 0.5 * math.sin((t - red_t) * 12)
+        g = with_alpha(blob(RED, 260, 150), 0.4 + 0.6 * pulse)
+        paste_c(img, g, CX - 120, 880)
     img.alpha_composite(big, (ox + int(shake), oy))
     layer, dr = tl(img)
     a1 = ease_out(seg(t, word_time(words, "外圈", 0.2), word_time(words, "外圈", 0.2) + 0.3))
@@ -357,7 +503,9 @@ def b_rings(img, t, d, words, T):
 def b_card(img, t, d, words, T):
     p_im = scaled(pet("chin", "dock", 300), 1.2)
     px, pbottom = CX, 1230
-    img.alpha_composite(p_im, (int(px - p_im.width / 2), int(pbottom - p_im.height)))
+    bob = 8 * math.sin(T * 4)
+    img.alpha_composite(p_im, (int(px - p_im.width / 2), int(pbottom - p_im.height + bob)))
+    twinkles(img, px, pbottom - 200, T, n=8, rad=300, seed=12, color=(160, 190, 255))
     cur = mp.CURSOR
     p = ease_in_out(seg(t, 0.0, 0.7))
     cx, cy = 900 + (px + 40 - 900) * p, 1500 + (pbottom - 260 - 1500) * p
@@ -384,7 +532,7 @@ def b_montage(img, t, d, words, T):
         paste_c(img, im, CX, 760)
         label = f"{LAYOUT_STYLES.index(next(x for x in LAYOUT_STYLES if x[0] == key)) + 1}/8 布局"
     else:
-        im = scaled(sprite(key, 780), punch)
+        im = scaled(sprite(key, 780), punch).rotate(4 * math.sin(i * 1.7) * (1 - ease_out(local * 2)), resample=Image.BILINEAR, expand=True)
         paste_c(img, im, CX, 760)
         label = "28 套立绘"
     if local < 0.18:  # white flash on every cut
@@ -417,9 +565,11 @@ def b_mood(img, t, d, words, T):
 
 
 def b_cta(img, t, d, words, T):
+    rising_hearts(img, T, t)
     im = scaled(pet("chin", "dock", 300), 1.55)
     bob = math.sin(t * 4) * 10
     paste_c(img, im, CX, 690 + bob, ease_out(seg(t, 0, 0.3)))
+    twinkles(img, CX, 640, T, n=10, rad=360, seed=33)
     layer, dr = tl(img)
     big_text(dr, CX, 230, "开源 · 免费", 110, ACCENT, back_out(seg(t, 0.0, 0.4)))
     # GitHub search bar with typing
@@ -433,6 +583,10 @@ def b_cta(img, t, d, words, T):
         typed = "AIQuadPet"[: int(clamp(seg(t, t_gh + 0.2, t_gh + 1.2)) * 9)]
         caret = "|" if int(t * 3) % 2 == 0 else ""
         dr.text((x0 + 120, y0 + 22), typed + caret, font=font(66), fill=(20, 20, 30, int(255 * a)))
+        # bouncing arrow pointing down at the search bar
+        ax, ay = W - 250, y0 - 40 + 14 * math.sin(t * 9)
+        dr.rectangle((ax - 12, ay - 110, ax + 12, ay - 40), fill=ACCENT + (int(255 * a),))
+        dr.polygon([(ax - 44, ay - 46), (ax + 44, ay - 46), (ax, ay + 6)], fill=ACCENT + (int(255 * a),))
     img.alpha_composite(layer)
     t_q = word_time(words, "评论", d - 2.0)
     if t > t_q - 0.3:
@@ -458,10 +612,12 @@ def load_beats():
 
 
 def frame(b, t, d, words, T) -> Image.Image:
-    img = background(T)
+    img = background(T, b["id"])
     sparkle_field(img, T)
     BEAT_FUNCS[b["id"]](img, t, d, words, T)
     draw_caption(img, b, words, t - LEAD)
+    if b["id"] != "hook":
+        wipe(img, t, b["id"])
     # Zoom punch on every cut: the frame lands slightly big and settles.
     p = seg(t, 0, 0.18)
     if p < 1 and b["id"] != "hook":

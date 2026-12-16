@@ -1,6 +1,6 @@
 # 宣传视频进度（AI Quad Pet promo）
 
-状态：DONE（2026-12-16 Breeze 配音竖版：33.1 秒，1080×1920，已发给用户）
+状态：DONE（2026-12-16 第四版：大肥鱼配音 + 丰富背景和动画，40.9 秒，已发给用户）
 
 ## 用户最新要求（2026-12-16，取代旧的横版视频）
 用户不满意横版视频的配音（Windows 慧慧太机械），要求：
@@ -36,3 +36,10 @@
 - [x] `python promo/split_breeze.py promo/build/breeze/full.wav`：按停顿和字数切成 8 段 + 估算逐字时间 → `promo/build/short/`
       （晓伊版备份在 `promo/build/short_xiaoyi/`）
 - [x] 渲染 `python promo/make_short.py` → `promo/out/AIQuadPet_short.mp4`，抽帧检查，提交 split_breeze.py 等脚本，发给用户
+
+## 第四版（2026-12-16，用户反馈：背景单调、动画不够、配音换成浏览器里的「大肥鱼（迷糊版）」）
+- [x] 配音：用户在 Breeze 官网用「大肥鱼（迷糊版）」生成的那次（generation 34dd03ae…），下载为 `promo/build/breeze/dafeiyu.wav`（40.0 s，校验值一致）；
+      可能在 40 s 处被截断（结尾无留白），已在 split_breeze.py 里给每段末尾加 40 ms 淡出，已请用户试听确认
+- [x] 背景：每个节拍一套配色、旋转光束、透视网格地面、反向滚动的描边大字、视差光斑
+- [x] 动画：切镜双色斜条扫屏、桌宠呼吸 + 星星环绕、平台卡片旋转进场、Claude 变红时红光脉冲、立绘快切倾斜回正、结尾爱心上飘 + 箭头指向搜索框
+- [x] 渲染 → `promo/out/AIQuadPet_short.mp4`（40.9 s，1080×1920，23.8 MB），已抽 16 帧（含转场中）检查
