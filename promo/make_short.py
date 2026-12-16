@@ -746,7 +746,7 @@ def build_audio(beats, total) -> Path:
             put(sfx, sfx_ding(), start + word_time(words, "评论", d - 2) - 0.3)
     env = np.convolve(np.abs(voice), np.ones(2400) / 2400, mode="same")
     duck = 1 - 0.5 * np.clip(env / (env.max() * 0.2 + 1e-9), 0, 1)
-    music = bgm(n / SR)[:n] * 0.32 * duck
+    music = np.pad(bgm(n / SR + 0.01), (0, 1))[:n] * 0.32 * duck
     fade = np.clip((total - np.arange(n) / SR) / 1.0, 0, 1)
     mix = (voice * 1.35 + sfx * 0.55 + music) * fade
     mix /= max(1.0, float(np.abs(mix).max()) / 0.95)

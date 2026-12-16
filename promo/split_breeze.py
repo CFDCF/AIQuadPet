@@ -2,10 +2,10 @@
 
 Breeze returns a single WAV for the whole script (one generation keeps the voice and
 energy consistent). This script:
-  1. finds pauses with ffmpeg silencedetect,
-  2. cuts at the N-1 longest pauses (N = number of beats, in script order),
-  3. estimates when each caption token is spoken by spreading the tokens over the
-     voiced parts of the clip (pauses inside a clip get no tokens).
+  1. transcribes the take with faster-whisper (word timestamps, cached as <take>.asr.json),
+  2. aligns the script's caption tokens to the recognised characters (difflib), so even
+     misheard words get the right time,
+  3. cuts each beat in the gap between its last word and the next beat's first word.
 Output matches make_short_voice.py: promo/build/short/voice_<id>.wav + words_<id>.json.
 
 Usage: python promo/split_breeze.py promo/build/breeze/full.wav
@@ -80,58 +80,106 @@ def choose_cuts(pauses, total, weights):
     return sorted(picked)
 
 
+def asr_words(path: Path) -> list[dict]:
+    """Word timings from faster-whisper (cached next to the take as <name>.asr.json)."""
+    cache = path.with_suffix(".asr.json")
+    if cache.exists():
+        return json.loads(cache.read_text(encoding="utf-8"))
+    from faster_whisper import WhisperModel
+    audio16 = np.frombuffer(subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "s16le", "-ac", "1", "-ar", "16000", "-"],
+                                           capture_output=True, check=True).stdout, np.int16).astype(np.float32) / 32768
+    model = WhisperModel("small", device="cpu", compute_type="int8")
+    prompt = "".join(b["voice"] for b in BEATS)
+    segs, _ = model.transcribe(audio16, language="zh", word_timestamps=True, initial_prompt=prompt)
+    out = [{"w": w.word, "s": round(w.start, 3), "e": round(w.end, 3)} for s in segs for w in s.words]
+    cache.write_text(json.dumps(out, ensure_ascii=False, indent=0), encoding="utf-8")
+    return out
+
+
+def asr_chars(words: list[dict]) -> list[tuple[str, float, float]]:
+    """Explode ASR words into (char, start, end). Whisper tends to start a word at the end of the
+    previous one, swallowing the pause, so the onset is pulled towards the word's end."""
+    out = []
+    for w in words:
+        chars = [c for c in w["w"].lower() if not c.isspace()]
+        if not chars:
+            continue
+        units = sum(1 if not c.isascii() else 0.3 for c in chars)
+        s = max(w["s"], w["e"] - 0.3 * max(1.0, units))
+        step = (w["e"] - s) / len(chars)
+        out += [(c, s + i * step, s + (i + 1) * step) for i, c in enumerate(chars)]
+    return out
+
+
+def align(beats_tokens, chars):
+    """Give every script token a (start, end) from the ASR chars, via difflib on characters."""
+    import difflib
+    script = [(bi, ti, c) for bi, toks in enumerate(beats_tokens) for ti, (t, _) in enumerate(toks) for c in t.lower()]
+    sm = difflib.SequenceMatcher(None, [c for *_, c in script], [c for c, *_ in chars], autojunk=False)
+    times: list[tuple[float, float] | None] = [None] * len(script)
+    for op, a0, a1, b0, b1 in sm.get_opcodes():
+        if op == "equal":
+            for k in range(a1 - a0):
+                times[a0 + k] = chars[b0 + k][1:]
+        elif op == "replace":  # misheard (代码 -> 带妈): spread the script chars over the heard ones
+            for k in range(a1 - a0):
+                times[a0 + k] = chars[b0 + (k * (b1 - b0)) // (a1 - a0)][1:]
+    # fill gaps (misrecognised characters) by interpolating between matched neighbours
+    known = [i for i, t in enumerate(times) if t]
+    for i, t in enumerate(times):
+        if t is None:
+            lo = max((k for k in known if k < i), default=None)
+            hi = min((k for k in known if k > i), default=None)
+            if lo is None:
+                times[i] = times[hi]
+            elif hi is None:
+                times[i] = times[lo]
+            else:
+                f = (i - lo) / (hi - lo)
+                s = times[lo][1] + f * (times[hi][0] - times[lo][1])
+                times[i] = (s, s + 0.15)
+    res = [[None] * len(t) for t in beats_tokens]
+    for (bi, ti, _), (s, e) in zip(script, times):
+        cur = res[bi][ti]
+        res[bi][ti] = (s, e) if cur is None else (cur[0], e)
+    return res
+
+
+def write_clip(beat, clip, words):
+    clip = clip.copy()
+    nf = min(len(clip), int(0.04 * SR))
+    clip[-nf:] *= np.linspace(1, 0, nf)  # 40 ms fade so a hard stop never clicks
+    with wave.open(str(OUT / f"voice_{beat['id']}.wav"), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(SR)
+        wf.writeframes((np.clip(clip, -1, 1) * 32767).astype(np.int16).tobytes())
+    info = {"duration": round(len(clip) / SR, 3), "words": words, "source": "breeze+whisper"}
+    (OUT / f"words_{beat['id']}.json").write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
+    return info
+
+
 def main(src: str) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     path = Path(src)
     audio = load(path)
     total = len(audio) / SR
-    sil = [(s, e if e is not None else total) for s, e in silences(path, dur=0.12)]
-    inner = [(s, e) for s, e in sil if s > 0.05 and e < total - 0.05]
-    n = len(BEATS)
-    cuts = choose_cuts(inner, total, [sum(w for _, w in tokens(b["voice"])) for b in BEATS])
-    bounds = [0.0] + [(s + e) / 2 for s, e in cuts] + [total]
+    toks = [tokens(b["voice"]) for b in BEATS]
+    timing = align(toks, asr_chars(asr_words(path)))
+    # cut halfway through the gap between one beat's last token and the next beat's first
+    cuts = [0.0]
+    for k in range(1, len(BEATS)):
+        prev_end, nxt = timing[k - 1][-1][1], timing[k][0][0]
+        cuts.append(min(nxt - 0.03, max(prev_end + 0.02, (prev_end + nxt) / 2)))
+    cuts.append(total)
     for i, beat in enumerate(BEATS):
-        a, b = bounds[i], bounds[i + 1]
-        # voiced spans inside this clip
-        quiet = [(max(s, a), min(e, b)) for s, e in sil if e > a and s < b]
-        voiced, cur = [], a
-        for s, e in sorted(quiet):
-            if s > cur:
-                voiced.append((cur, s))
-            cur = max(cur, e)
-        if cur < b:
-            voiced.append((cur, b))
-        voiced = [(s, e) for s, e in voiced if e - s > 0.05] or [(a, b)]
-        lead = voiced[0][0] - a
-        clip_start = a + max(0.0, lead - 0.06)  # keep 60 ms before the first sound
-        clip = audio[int(clip_start * SR): int(b * SR)]
-        # spread tokens over voiced time
-        toks = tokens(beat["voice"])
-        wsum = sum(w for _, w in toks)
-        vlen = sum(e - s for s, e in voiced)
-        words, acc = [], 0.0
-        for text, w in toks:
-            pos = acc / wsum * vlen
-            for s, e in voiced:
-                if pos <= e - s:
-                    t = s + pos
-                    break
-                pos -= e - s
-            else:
-                t = voiced[-1][1]
-            words.append({"text": text, "start": round(t - clip_start, 3), "end": None})
-            acc += w
-        clip = clip.copy()
-        nf = min(len(clip), int(0.04 * SR))
-        clip[-nf:] *= np.linspace(1, 0, nf)  # 40 ms fade so a hard stop never clicks
-        with wave.open(str(OUT / f"voice_{beat['id']}.wav"), "wb") as wf:
-            wf.setnchannels(1)
-            wf.setsampwidth(2)
-            wf.setframerate(SR)
-            wf.writeframes((np.clip(clip, -1, 1) * 32767).astype(np.int16).tobytes())
-        info = {"duration": round(len(clip) / SR, 3), "words": words, "source": "breeze"}
-        (OUT / f"words_{beat['id']}.json").write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
-        print(f"{beat['id']:8s} {clip_start:6.2f}-{b:6.2f}  {info['duration']:5.2f}s  tokens={len(words)}  voiced={len(voiced)}")
+        a, b = cuts[i], cuts[i + 1]
+        clip_start = max(a, timing[i][0][0] - 0.06) if i else 0.0
+        words = [{"text": t, "start": round(max(0.0, s - clip_start), 3), "end": round(e - clip_start, 3)}
+                 for (t, _), (s, e) in zip(toks[i], timing[i])]
+        info = write_clip(beat, audio[int(clip_start * SR): int(b * SR)], words)
+        print(f"{beat['id']:8s} {clip_start:6.2f}-{b:6.2f}  {info['duration']:5.2f}s  "
+              + " ".join(f"{w['text']}@{w['start']:.2f}" for w in words[:4]) + " ...")
 
 
 if __name__ == "__main__":
