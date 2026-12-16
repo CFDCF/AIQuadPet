@@ -7,7 +7,8 @@ Short-video rules applied:
 - Big centred captions, word-by-word highlight (most viewers watch muted).
 - End with a CTA plus a question that invites comments.
 
-`voice` is spoken by zh-CN-XiaoyiNeural; `sub` is the caption (defaults to the spoken text).
+`voice` is the narration: generated on breezeblue.ai (voice 灵动旅人) and split with
+split_breeze.py, or with zh-CN-XiaoyiNeural via make_short_voice.py as an offline-free fallback; `sub` is the caption (defaults to the spoken text).
 `emph` lists words drawn in the accent colour inside the caption.
 """
 

@@ -1,6 +1,6 @@
 # 宣传视频进度（AI Quad Pet promo）
 
-状态：DONE（2026-12-16 竖版短视频完成：38.6 秒，1080×1920，7.9 MB，已发给用户）
+状态：DONE（2026-12-16 Breeze 配音竖版：33.1 秒，1080×1920，已发给用户）
 
 ## 用户最新要求（2026-12-16，取代旧的横版视频）
 用户不满意横版视频的配音（Windows 慧慧太机械），要求：
@@ -28,3 +28,11 @@
 ## 约束
 - 不要改动桌宠程序代码；不要结束 ChatGPT.exe / codex.exe
 - 用中文和用户交流
+
+## 第三版（2026-12-16，用户反馈：画面歪、晓伊还是太机械）
+- [x] 画面改为水平居中（`CX = W / 2`）
+- [x] 配音改用 **Breeze Blue 官网**（用户已登录，自有积分）：音色「灵动旅人」，一次生成全部 8 句（消耗 31.2 积分），
+      下载到 `promo/build/breeze/full.wav`（31.9 s，24 kHz，校验值与官网一致）
+- [x] `python promo/split_breeze.py promo/build/breeze/full.wav`：按停顿和字数切成 8 段 + 估算逐字时间 → `promo/build/short/`
+      （晓伊版备份在 `promo/build/short_xiaoyi/`）
+- [x] 渲染 `python promo/make_short.py` → `promo/out/AIQuadPet_short.mp4`，抽帧检查，提交 split_breeze.py 等脚本，发给用户

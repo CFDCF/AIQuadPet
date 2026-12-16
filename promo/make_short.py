@@ -39,7 +39,7 @@ OUT = HERE / "out"
 GAP = 0.12          # silence between beats: keep it tight
 LEAD = 0.08         # voice starts right after the cut
 SAFE_TOP, SAFE_BOTTOM, SAFE_RIGHT = 180, 380, 150
-CX = (W - SAFE_RIGHT + 40) / 2   # visual centre, nudged left of the TikTok button column
+CX = W / 2   # everything is centred horizontally
 CAP_Y = 1400
 
 ACCENT = (255, 214, 64)     # caption highlight
@@ -215,7 +215,7 @@ def draw_caption(img, beat, words, t):
     disp = [x for x in cur if x[0] not in "，。、,."] or cur
     f = font(92)
     d0 = ImageDraw.Draw(img)
-    maxw = W - SAFE_RIGHT - 120
+    maxw = W - 2 * 120
     lines, line, lw = [], [], 0.0
     for u in _units(disp):
         uw = d0.textlength("".join(c for c, *_ in u), font=f)
@@ -426,7 +426,7 @@ def b_cta(img, t, d, words, T):
     t_gh = word_time(words, "GitHub", 1.0)
     a = ease_out(seg(t, t_gh, t_gh + 0.3))
     if a > 0:
-        x0, y0, x1, y1 = 110, 1110 - 60, W - SAFE_RIGHT - 20, 1110 + 60
+        x0, y0, x1, y1 = 130, 1110 - 60, W - 130, 1110 + 60
         dr.rounded_rectangle((x0, y0, x1, y1), 60, fill=(255, 255, 255, int(240 * a)))
         dr.ellipse((x0 + 34, y0 + 36, x0 + 80, y0 + 82), outline=(80, 80, 100, int(255 * a)), width=7)
         dr.line((x0 + 76, y0 + 78, x0 + 96, y0 + 98), fill=(80, 80, 100, int(255 * a)), width=8)
