@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 from PIL import Image, ImageTk
 
 from config_store import APP_ICON_PATH, IS_WIN, autostart_enabled, save_config
-from providers import SERVICE_ORDER, ServiceQuota, fmt_countdown, fmt_reset_hm
+from providers import SERVICE_ORDER, ServiceQuota, fmt_countdown, fmt_reset_hm, fmt_reset_mdhm
 from renderer import (
     LAYOUT_STYLES,
     POSE_CHOICES,
@@ -406,7 +406,12 @@ class GalleryWindow:
                     cv.create_text(lx, y1 + 88, text=t5, anchor="c", fill=c5, font=f(24, "bold"))
                     cv.create_text(rx, y1 + 88, text=tw, anchor="c", fill=cw_col, font=f(24, "bold"))
                     cv.create_text(lx, y1 + 118, text=f"5h · 重置 {fmt_reset_hm(q.outer_reset)}", anchor="c", fill=self.TEXT_SUB, font=f(8))
-                    cv.create_text(rx, y1 + 118, text=f"周 · {fmt_countdown(q.inner_reset, True, fallback_days=7)}", anchor="c", fill=self.TEXT_SUB, font=f(8))
+                    if q.inner_reset is not None:
+                        # control center only: exact reset date/time, countdown on a second line
+                        cv.create_text(rx, y1 + 118, text=f"周 · 重置 {fmt_reset_mdhm(q.inner_reset)}", anchor="c", fill=self.TEXT_SUB, font=f(8))
+                        cv.create_text(rx, y1 + 136, text=f"还剩 {fmt_countdown(q.inner_reset, True)}", anchor="c", fill=self.TEXT_MUTED, font=f(8))
+                    else:
+                        cv.create_text(rx, y1 + 118, text=f"周 · {fmt_countdown(q.inner_reset, True, fallback_days=7)}", anchor="c", fill=self.TEXT_SUB, font=f(8))
                 else:
                     cv.create_text(x1 + cw * 0.5, y1 + 86, text=q.headline or "--", anchor="c", fill=self.TEXT_MUTED, font=f(16, "bold"))
                     if q.error:

@@ -572,8 +572,8 @@ class PetWindow:
             )
 
         items: list[MenuItem] = [
-            MenuItem(kind="command", icon="⟳", label="立即刷新全部额度", command=lambda: self.app.request_refresh(manual=True)),
             MenuItem(kind="command", icon="🎛", label="打开控制中心（完整设置界面）", command=lambda: self.open_control_center("overview")),
+            MenuItem(kind="command", icon="⟳", label="立即刷新全部额度", command=lambda: self.app.request_refresh(manual=True)),
             MenuItem(kind="command", icon="🎨", label="外观画廊（预览样式 & 立绘）", command=lambda: self.open_gallery("layouts")),
             MenuItem(kind="submenu", icon="◎", label="切换圆环样式", children=layout_items),
             MenuItem(kind="submenu", icon="◐", label="GPT 圆环配色", children=gpt_items),
