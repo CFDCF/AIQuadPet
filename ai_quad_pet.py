@@ -48,6 +48,8 @@ from providers import (
     fetch_codex,
     fetch_deepseek,
     make_demo_quotas,
+    friendly_error,
+    is_network_error,
     reset_deepseek_tracker,
 )
 from renderer import LAYOUT_STYLES, ensure_app_icon, make_tray_image
@@ -61,22 +63,38 @@ def merge_quota_update(
     incoming: ServiceQuota,
     fail_streak: int,
     grace: int = 2,
+    max_stale_s: float = 1800.0,
+    now: dt.datetime | None = None,
 ) -> tuple[ServiceQuota, int]:
-    """Keep last live quota across up to `grace` transient errors before surfacing failure."""
+    """Keep the last live quota while a provider fails transiently.
+
+    Any error/offline result is absorbed for `grace` polls. Network failures (proxy or VPN
+    restart, Wi-Fi drop) are absorbed for up to `max_stale_s` after the last success, showing
+    how old the numbers are instead of wiping them out.
+    """
     if incoming.ok:
         return incoming, 0
     new_streak = int(fail_streak) + 1
-    if incoming.status in ("error", "offline") and prev is not None and prev.ok and new_streak <= grace:
-        msg = (incoming.error or incoming.headline or "瞬时波动")[:60]
-        details = [f"瞬时重连中 ({new_streak}/{grace}) · {msg}"] + list(prev.details[:2])
-        kept = replace(
-            prev,
-            status="partial",
-            source=f"{prev.source} (暂保留)" if "(暂保留)" not in prev.source else prev.source,
-            details=details,
-        )
-        return kept, new_streak
-    return incoming, new_streak
+    if incoming.status not in ("error", "offline") or prev is None or not prev.ok:
+        return incoming, new_streak
+    raw = incoming.error or incoming.headline or "瞬时波动"
+    age_s = None
+    if prev.updated_at is not None:
+        age_s = ((now or dt.datetime.now(dt.timezone.utc)) - prev.updated_at).total_seconds()
+    network = incoming.status == "error" and is_network_error(raw)
+    if new_streak <= grace:
+        note = f"瞬时重连中 ({new_streak}/{grace}) · {friendly_error(raw)[:40]}"
+    elif network and age_s is not None and age_s <= max_stale_s:
+        note = f"网络异常 · 显示 {max(1, int(age_s // 60))} 分钟前的数据"
+    else:
+        return incoming, new_streak
+    kept = replace(
+        prev,
+        status="partial",
+        source=f"{prev.source} (暂保留)" if "(暂保留)" not in prev.source else prev.source,
+        details=[note] + [d for d in prev.details if not d.startswith(("瞬时重连中", "网络异常"))][:2],
+    )
+    return kept, new_streak
 
 
 class App:

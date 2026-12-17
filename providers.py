@@ -147,6 +147,25 @@ def fmt_countdown(
     return f"{max(1, rem_m)}分"
 
 
+_NETWORK_ERROR_HINTS = (
+    "connection aborted", "connectionerror", "connection reset", "remotedisconnected", "max retries",
+    "timed out", "timeout", "nameresolution", "getaddrinfo", "proxyerror", "sslerror", "eligibility check",
+    "network", "econnreset", "etimedout", "enotfound",
+)
+
+
+def is_network_error(text: str) -> bool:
+    low = str(text or "").lower()
+    return any(h in low for h in _NETWORK_ERROR_HINTS)
+
+
+def friendly_error(text: str) -> str:
+    """Short Chinese message for the bubble; raw text stays in the log / second detail line."""
+    if is_network_error(text):
+        return "网络连接失败，稍后自动重试"
+    return str(text or "读取失败").strip()[:80]
+
+
 _HTTP_LOCAL = threading.local()
 
 
@@ -176,7 +195,14 @@ def _http_get(url: str, headers: dict, browser_like: bool = False, timeout: int 
             return resp.status_code, resp.text
         except ImportError:
             pass
-    resp = _session().get(url, headers=headers, timeout=timeout)
+    import requests
+
+    try:
+        resp = _session().get(url, headers=headers, timeout=timeout)
+    except requests.ConnectionError:
+        # A proxy / VPN restart kills pooled keep-alive sockets: drop the pool and retry once.
+        _HTTP_LOCAL.session = None
+        resp = _session().get(url, headers=headers, timeout=timeout)
     return resp.status_code, resp.text
 
 
@@ -809,7 +835,7 @@ def fetch_antigravity(cfg: dict) -> ServiceQuota:
         status="error",
         error=errors[0] if errors else "agy 读取失败",
         headline="读取失败",
-        details=errors[:2],
+        details=[friendly_error(e) for e in errors[:1]] or ["agy 读取失败"],
         updated_at=dt.datetime.now(dt.timezone.utc),
     )
 
@@ -1038,7 +1064,7 @@ def fetch_deepseek(cfg: dict) -> ServiceQuota:
             status="error",
             error=str(exc),
             headline="读取失败",
-            details=[str(exc)],
+            details=[friendly_error(str(exc))],
             updated_at=dt.datetime.now(dt.timezone.utc),
         )
 

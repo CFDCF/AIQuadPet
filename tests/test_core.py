@@ -816,6 +816,58 @@ class TestRenderer(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertIn("28s", res.error)
 
+    def test_network_outage_keeps_last_quota_with_age(self):
+        import datetime as dt
+        from ai_quad_pet import merge_quota_update
+        from providers import ServiceQuota
+
+        t0 = dt.datetime(2026, 12, 17, 22, 0, tzinfo=dt.timezone.utc)
+        good = ServiceQuota(key="deepseek", name="DeepSeek", ok=True, status="live", headline="¥35.03",
+                            details=["日余 ¥1.99/2"], updated_at=t0)
+        net = ServiceQuota(key="deepseek", name="DeepSeek", ok=False, status="error", headline="读取失败",
+                           error="('Connection aborted.', ConnectionResetError(10054))")
+        q, streak = good, 0
+        for _ in range(5):  # well past the 2-poll grace
+            q, streak = merge_quota_update(q, net, streak, now=t0 + dt.timedelta(minutes=10))
+        self.assertTrue(q.ok)
+        self.assertEqual(q.headline, "¥35.03")
+        self.assertEqual(q.details[0], "网络异常 · 显示 10 分钟前的数据")
+        self.assertEqual(q.details.count("日余 ¥1.99/2"), 1)
+        # too old: surface the failure
+        q_old, _ = merge_quota_update(q, net, streak, now=t0 + dt.timedelta(minutes=31))
+        self.assertFalse(q_old.ok)
+        # a real (non-network) error still surfaces after the short grace
+        bad_key = ServiceQuota(key="deepseek", name="DeepSeek", ok=False, status="error", headline="读取失败",
+                               error="DeepSeek API Key 无效 (401)")
+        q2, s2 = good, 0
+        for _ in range(3):
+            q2, s2 = merge_quota_update(q2, bad_key, s2, now=t0 + dt.timedelta(minutes=1))
+        self.assertFalse(q2.ok)
+
+    def test_friendly_error_and_http_retry_after_dropped_connection(self):
+        import requests
+        import providers
+
+        self.assertEqual(providers.friendly_error("Error: Eligibility check failed"), "网络连接失败，稍后自动重试")
+        self.assertEqual(providers.friendly_error("DeepSeek API Key 无效 (401)"), "DeepSeek API Key 无效 (401)")
+
+        calls = []
+
+        class FakeSession:
+            def get(self, url, **kw):
+                calls.append(self)
+                if len(calls) == 1:
+                    raise requests.ConnectionError("('Connection aborted.', RemoteDisconnected())")
+                return mock.Mock(status_code=200, text="{}")
+
+        providers._HTTP_LOCAL.session = None
+        with mock.patch("requests.Session", FakeSession):
+            code, _ = providers._http_get("https://example.invalid", {})
+        self.assertEqual(code, 200)
+        self.assertEqual(len(calls), 2)
+        self.assertIsNot(calls[0], calls[1])  # retried on a fresh session
+        providers._HTTP_LOCAL.session = None
+
     def test_codex_cli_hang_is_killed_at_deadline(self):
         import time
         import providers
