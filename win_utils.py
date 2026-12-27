@@ -5,8 +5,10 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import time
 
 from PIL import Image, ImageDraw
 
@@ -384,3 +386,30 @@ def kill_other_instances(script_name: str = "ai_quad_pet.py") -> None:
             log.info("closed older instances: %s", killed)
     except Exception:  # noqa: BLE001
         pass
+
+
+def clean_stale_runtime_dirs(bundle_dir: str | None = None, min_age_s: float = 600.0) -> int:
+    """Delete unpacked-exe folders left behind by killed instances; returns how many.
+
+    Only touches `_MEI*` siblings of our own bundle inside AIQuadPet\\runtime, never the
+    shared Temp folder. Windows refuses to rename a folder whose DLLs are loaded, so a
+    running instance is never damaged.
+    """
+    bundle_dir = bundle_dir or getattr(sys, "_MEIPASS", None)
+    if not bundle_dir:
+        return 0
+    own = Path(bundle_dir)
+    root = own.parent
+    if (root.name.lower(), root.parent.name.lower()) != ("runtime", "aiquadpet"):
+        return 0
+    removed = 0
+    for d in root.glob("_MEI*"):
+        try:
+            if d == own or not d.is_dir() or time.time() - d.stat().st_mtime < min_age_s:
+                continue
+            trash = d if d.name.endswith(".old") else d.rename(d.with_name(d.name + ".old"))
+            shutil.rmtree(trash)
+            removed += 1
+        except OSError:
+            continue
+    return removed

@@ -39,8 +39,9 @@ It sits above the Windows taskbar and monitors live remaining quotas / balances 
   - **IMPORTANT**: Stop `AIQuadPet.exe` before overwriting (`Get-Process -Name 'AIQuadPet' -ErrorAction SilentlyContinue | Stop-Process -Force`). **NEVER kill `ChatGPT.exe` or `codex.exe`**.
   - `build_exe.bat` runs:
     ```bat
-    "%PY%" -m PyInstaller --noconfirm --clean --noconsole --onefile --name AIQuadPet --icon assets\pet.ico --add-data "assets;assets" --hidden-import cryptography.hazmat.primitives.ciphers.aead --hidden-import pystray._win32 ai_quad_pet.py
+    "%PY%" -m PyInstaller --noconfirm --clean --noconsole --onefile --runtime-tmpdir "%%LOCALAPPDATA%%\AIQuadPet\runtime" --name AIQuadPet --icon assets\pet.ico --add-data "assets;assets" --hidden-import cryptography.hazmat.primitives.ciphers.aead --hidden-import pystray._win32 ai_quad_pet.py
     ```
+  - Keep `--runtime-tmpdir`: in the default `%TEMP%`, disk cleaners delete `certifi/cacert.pem` and assets under a running pet, and every HTTPS poll then fails until restart. `clean_stale_runtime_dirs()` removes leftovers of killed instances.
   - Copy `dist\AIQuadPet.exe` -> `E:\AIQuadPet\AIQuadPet.exe` and clean `build\`, `dist\`, `AIQuadPet.spec`.
 
 ---

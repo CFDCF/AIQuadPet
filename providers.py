@@ -13,6 +13,7 @@ import glob
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
@@ -159,8 +160,15 @@ def is_network_error(text: str) -> bool:
     return any(h in low for h in _NETWORK_ERROR_HINTS)
 
 
+def redact_secrets(text: str) -> str:
+    """Mask API keys / bearer tokens before an error message is logged."""
+    return re.sub(r"(?i)(bearer\s+|sk-)[\w.\-]+", r"\1***", str(text or ""))
+
+
 def friendly_error(text: str) -> str:
     """Short Chinese message for the bubble; raw text stays in the log / second detail line."""
+    if "ca certificate bundle" in str(text or "").lower():
+        return "程序运行文件缺失，请重启桌宠"
     if is_network_error(text):
         return "网络连接失败，稍后自动重试"
     return str(text or "读取失败").strip()[:80]

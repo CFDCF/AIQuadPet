@@ -50,10 +50,11 @@ from providers import (
     make_demo_quotas,
     friendly_error,
     is_network_error,
+    redact_secrets,
     reset_deepseek_tracker,
 )
 from renderer import LAYOUT_STYLES, ensure_app_icon, make_tray_image
-from win_utils import FullscreenWatcher, kill_other_instances, running_blocker, work_area
+from win_utils import FullscreenWatcher, clean_stale_runtime_dirs, kill_other_instances, running_blocker, work_area
 
 log = logging.getLogger("ai_quad_pet")
 
@@ -287,7 +288,8 @@ class App:
             q = fut.result()
             sig = (q.ok, q.status, q.headline)
             if (not q.ok) or sig != self._last_logged.get(key):
-                log.info("poll %s: ok=%s status=%s headline=%s", key, q.ok, q.status, q.headline)
+                why = "" if q.ok else f" error={redact_secrets(q.error)[:300]}"
+                log.info("poll %s: ok=%s status=%s headline=%s%s", key, q.ok, q.status, q.headline, why)
                 self._last_logged[key] = sig
             else:
                 log.debug("poll %s: ok=%s status=%s headline=%s", key, q.ok, q.status, q.headline)
@@ -618,6 +620,7 @@ def main() -> int:
     setup_logging()
     log.info("start pid=%s ppid=%s demo=%s dpi=%s", os.getpid(), os.getppid(), "--demo" in sys.argv, dpi_info)
     kill_other_instances("ai_quad_pet.py")
+    clean_stale_runtime_dirs()
 
     try:
         app = App(demo_mode=("--demo" in sys.argv))

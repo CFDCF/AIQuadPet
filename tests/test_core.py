@@ -844,6 +844,31 @@ class TestRenderer(unittest.TestCase):
             q2, s2 = merge_quota_update(q2, bad_key, s2, now=t0 + dt.timedelta(minutes=1))
         self.assertFalse(q2.ok)
 
+    def test_missing_ca_bundle_message_and_log_redaction(self):
+        import providers
+
+        raw = "Could not find a suitable TLS CA certificate bundle, invalid path: C:/x/cacert.pem"
+        self.assertEqual(providers.friendly_error(raw), "程序运行文件缺失，请重启桌宠")
+        masked = providers.redact_secrets("Invalid header value b'Bearer sk-abc123' and sk-zzz999")
+        self.assertNotIn("abc123", masked)
+        self.assertNotIn("zzz999", masked)
+
+    def test_clean_stale_runtime_dirs_only_touches_own_folder(self):
+        import os
+        from win_utils import clean_stale_runtime_dirs
+
+        with tempfile.TemporaryDirectory() as td:
+            for root, expected in ((Path(td) / "AIQuadPet" / "runtime", 1), (Path(td) / "Temp", 0)):
+                own, stale, fresh, other = (root / n for n in ("_MEI1", "_MEI2", "_MEI3", "keep"))
+                for d in (own, stale, fresh, other):
+                    d.mkdir(parents=True)
+                    (d / "f").write_text("x")
+                for d in (own, stale, other):
+                    os.utime(d, (1, 1))
+                self.assertEqual(clean_stale_runtime_dirs(str(own)), expected)
+                self.assertEqual(stale.exists(), expected == 0)
+                self.assertTrue(own.exists() and fresh.exists() and other.exists())
+
     def test_friendly_error_and_http_retry_after_dropped_connection(self):
         import requests
         import providers
