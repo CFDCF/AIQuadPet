@@ -9,7 +9,15 @@ from typing import TYPE_CHECKING
 
 from PIL import Image, ImageTk
 
-from config_store import APP_ICON_PATH, IS_WIN, autostart_enabled, save_config
+from config_store import (
+    APP_ICON_PATH,
+    IS_WIN,
+    POSE_CYCLE_CHOICES,
+    autostart_enabled,
+    fmt_minutes,
+    pose_cycle_minutes,
+    save_config,
+)
 from providers import SERVICE_ORDER, ServiceQuota, fmt_countdown, fmt_reset_hm, fmt_reset_mdhm
 from renderer import (
     LAYOUT_STYLES,
@@ -541,23 +549,31 @@ class GalleryWindow:
     def _draw_poses_tab(self, cv: tk.Canvas, cfg: dict, f):
         cycle_on = bool(cfg.get("pose_cycle_enabled", False))
         mood_on = bool(cfg.get("auto_mood", True))
-        cycle_min = int(cfg.get("pose_cycle_minutes") or 30)
+        cycle_min = pose_cycle_minutes(cfg)
 
         px = 22.0
         px = self._pill(
-            cv, "ctrl_cycle", px, 66, 184.0, 26.0,
-            "🔁 真随机轮换：开" if cycle_on else "🔁 真随机轮换：关",
+            cv, "ctrl_cycle", px, 66, 122.0, 26.0,
+            "🔁 随机轮换：开" if cycle_on else "🔁 随机轮换：关",
             self.pet._toggle_pose_cycle, active=cycle_on, font_tuple=f(9), radius=10,
-        ) + 8.0
-        for mv in (15, 30, 60):
+        ) + 10.0
+        cv.create_text(px, 79, text="每隔", anchor="w", fill=self.TEXT_MUTED, font=f(8))
+        px += 30.0
+        for mv in POSE_CYCLE_CHOICES:
             px = self._pill(
-                cv, f"ctrl_pmin_{mv}", px, 66, 46.0, 26.0, f"{mv}分",
-                lambda v=mv: self.pet._set_cfg("pose_cycle_minutes", v),
+                cv, f"ctrl_pmin_{mv}", px, 66, 40.0, 26.0, fmt_minutes(mv),
+                lambda v=mv: self.pet._set_pose_interval(v),
                 active=(cycle_min == mv), font_tuple=f(8), radius=10,
-            ) + 6.0
-        px = self._pill(cv, "ctrl_rand", px + 4.0, 66, 134.0, 26.0, "🎲 立即随机换", self.pet._pick_random_pose, font_tuple=f(9), radius=10) + 8.0
+            ) + 5.0
+        custom = cycle_min not in POSE_CYCLE_CHOICES
         px = self._pill(
-            cv, "ctrl_mood", px, 66, 166.0, 26.0,
+            cv, "ctrl_pmin_custom", px, 66, 62.0, 26.0,
+            f"{fmt_minutes(cycle_min)} ✎" if custom else "自定义",
+            self.pet._ask_pose_interval, active=custom, font_tuple=f(8), radius=10,
+        ) + 10.0
+        px = self._pill(cv, "ctrl_rand", px, 66, 104.0, 26.0, "🎲 立即随机", self.pet._pick_random_pose, font_tuple=f(9), radius=10) + 8.0
+        px = self._pill(
+            cv, "ctrl_mood", px, 66, 134.0, 26.0,
             "✨ 自动切表情：开" if mood_on else "✨ 自动切表情：关",
             self.pet._toggle_auto_mood, active=mood_on, font_tuple=f(9), radius=10,
         )

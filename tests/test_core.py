@@ -26,8 +26,8 @@ from claude_brimdeck import (
     parse_claude_desktop_token_cache,
     parse_claude_usage_history,
 )
-from config_store import ASSETS_DIR, load_config, redact_config
-from pet_window import PetWindow, blend_hex, cubic_bezier, next_shuffle_pose, soft_bounce, soft_drawer, soft_out
+from config_store import ASSETS_DIR, fmt_minutes, load_config, pose_cycle_minutes, redact_config
+from pet_window import PetWindow, blend_hex, cubic_bezier, next_weighted_pose, soft_bounce, soft_drawer, soft_out
 from styled_menu import MenuItem, StyledContextMenu, clamp_menu_position, get_work_area_for_point
 from providers import (
     fmt_countdown,
@@ -586,7 +586,9 @@ class TestRenderer(unittest.TestCase):
             hashes.add(hashlib.md5(img.tobytes()).hexdigest())
         self.assertEqual(len(hashes), 8)
 
-    def test_true_random_pose_shuffle_bag_exhausts_before_repeat(self):
+    def test_weighted_random_pose_prefers_unseen(self):
+        import random
+
         poses = [k for k, _lbl in POSE_CHOICES]
         self.assertEqual(len(poses), 28)
         cutouts = load_cutouts(ASSETS_DIR)
@@ -595,23 +597,65 @@ class TestRenderer(unittest.TestCase):
             self.assertEqual(im.mode, "RGBA", k)
             self.assertGreater(im.height, 200, k)
 
-        cur = "chin"
-        bag: list[str] = []
-        drawn: list[str] = []
-        for _ in range(len(poses) * 3):
-            nxt, bag = next_shuffle_pose(poses, current_pose=cur, bag=bag)
+        # Drawn pose resets to 0, all others grow by 1, current pose is never repeated
+        cur, misses = "chin", {}
+        rng = random.Random(7)
+        last_seen: dict[str, int] = {}
+        gaps: list[int] = []
+        for i in range(5000):
+            before = dict(misses)
+            nxt, misses = next_weighted_pose(poses, cur, misses, rng=rng)
             self.assertNotEqual(nxt, cur)
-            drawn.append(nxt)
+            self.assertEqual(misses[nxt], 0)
+            if before:
+                self.assertTrue(all(misses[p] == before[p] + 1 for p in poses if p != nxt))
+            if nxt in last_seen:
+                gaps.append(i - last_seen[nxt])
+            last_seen[nxt] = i
             cur = nxt
+        self.assertEqual(set(last_seen), set(poses))
+        # Uniform random would repeat within 5 draws ~14% of the time
+        self.assertLess(sum(g <= 5 for g in gaps) / len(gaps), 0.01)
+        self.assertLess(max(gaps), 28 * 4)
 
-        # Each full 28-pose cycle must visit every pose once with zero repeats
-        for c_idx in range(3):
-            chunk = drawn[c_idx * len(poses):(c_idx + 1) * len(poses)]
-            self.assertEqual(set(chunk), set(poses))
+        # A long-unseen pose dominates; unknown (new) poses start level with the longest-unseen
+        hits = sum(next_weighted_pose(["a", "b", "c"], "a", {"a": 0, "b": 1, "c": 20}, rng=rng)[0] == "c" for _ in range(300))
+        self.assertGreater(hits, 290)
+        _, m = next_weighted_pose(["a", "b", "new"], "a", {"a": 0, "b": 9}, rng=random.Random(1))
+        self.assertIn(m["new"], (0, 10))
 
-        # Stale single-item bag matching current pose still produces a different pose
-        picked, _ = next_shuffle_pose(poses, current_pose="tea", bag=["tea"])
-        self.assertNotEqual(picked, "tea")
+        # Broken or empty input never raises
+        self.assertEqual(next_weighted_pose([]), ("chin", {}))
+        self.assertEqual(next_weighted_pose(["a"], "a")[0], "a")
+        self.assertIn(next_weighted_pose(["a", "b"], "a", {"b": "x", "gone": 5})[0], ("b",))
+
+    def test_pose_cycle_interval_and_bag_migration(self):
+        from types import SimpleNamespace
+
+        for raw, want in ((None, 30), ("abc", 30), (0, 30), (-5, 1), (7, 7), (99999, 1440)):
+            self.assertEqual(pose_cycle_minutes({"pose_cycle_minutes": raw}), want)
+        self.assertEqual([fmt_minutes(m) for m in (5, 60, 90, 120)], ["5分", "1时", "90分", "2时"])
+
+        # Changing the interval restarts the countdown instead of switching immediately
+        cfg = {"pose_cycle_last_at": 1.0}
+        pet = SimpleNamespace(app=SimpleNamespace(cfg=cfg), _set_cfg=lambda k, v: cfg.__setitem__(k, v))
+        PetWindow._set_pose_interval(pet, 5)
+        self.assertEqual(cfg["pose_cycle_minutes"], 5)
+        self.assertGreater(cfg["pose_cycle_last_at"], 1000.0)
+
+        # The old shuffle bag's unseen poses carry over with a high weight
+        poses = [k for k, _lbl in POSE_CHOICES]
+        cfg = {"pose_cycle_bag": ["tea", "wink"], "pose_cycle_misses": {}}
+        pet = SimpleNamespace(
+            app=SimpleNamespace(cfg=cfg), cutouts=dict.fromkeys(poses), jump=0.0, _gallery_win=None,
+            _active_sprite_key=lambda: "chin", invalidate_cache=lambda: None,
+        )
+        with mock.patch("pet_window.save_config"):
+            PetWindow._advance_pose_cycle(pet, now=5.0)
+        self.assertNotIn("pose_cycle_bag", cfg)
+        self.assertEqual(cfg["pose_cycle_misses"][cfg["idle_pose"]], 0)
+        self.assertTrue({cfg["pose_cycle_misses"][p] for p in ("tea", "wink")} <= {0, 29})
+        self.assertTrue(all(cfg["pose_cycle_misses"][p] in (0, 2) for p in poses if p not in ("tea", "wink")))
 
     def test_gallery_window_tabs_and_bubble_inline_labels(self):
         import tkinter as tk
@@ -652,6 +696,8 @@ class TestRenderer(unittest.TestCase):
             _set_gpt_theme=lambda t: cfg.__setitem__("codex_color_theme", t),
             _select_pose=lambda k: cfg.__setitem__("idle_pose", k),
             _toggle_pose_cycle=lambda: cfg.__setitem__("pose_cycle_enabled", not cfg["pose_cycle_enabled"]),
+            _set_pose_interval=lambda m: cfg.__setitem__("pose_cycle_minutes", m),
+            _ask_pose_interval=lambda: None,
             _pick_random_pose=lambda: cfg.__setitem__("idle_pose", "wink"),
             _toggle_auto_mood=lambda: cfg.__setitem__("auto_mood", not cfg["auto_mood"]),
             _set_claude_source=lambda s: cfg.__setitem__("claude_source", s),

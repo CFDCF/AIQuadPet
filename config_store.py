@@ -29,9 +29,9 @@ DEFAULT_CONFIG: dict = {
     "codex_color_theme": "mono",     # "mono" (经典黑灰) | "pink" (樱花粉) | "gold" (琥珀金) | "crimson" (曜石红)
     "idle_pose": "chin",             # "chin" | "standing" | "wink" | "happy" | "worried" | "pinch" | "bonk"
     "auto_mood": True,               # True = 低额(<20%)切换委屈表情，全部充足切换开心
-    "pose_cycle_enabled": False,     # True = 每30分钟真随机不重样切换立绘
-    "pose_cycle_minutes": 30,
-    "pose_cycle_bag": [],
+    "pose_cycle_enabled": False,     # True = 定时随机切换立绘，越久没出现权重越高
+    "pose_cycle_minutes": 30,        # 1 - 1440
+    "pose_cycle_misses": {},         # 立绘 -> 已连续多少次没被抽到
     "pose_cycle_last_at": 0.0,
     "pet_scale": 1.0,
     "pet_size": 190,
@@ -72,6 +72,10 @@ DEFAULT_CONFIG: dict = {
     "deepseek_budget": 50.0,
     "deepseek_low_balance": 5.0,
 }
+
+# Preset intervals (minutes) offered for the random pose cycle; any other value can be typed in.
+POSE_CYCLE_CHOICES = (5, 10, 15, 30, 60, 120)
+POSE_CYCLE_MAX_MINUTES = 1440
 
 log = logging.getLogger("ai_quad_pet")
 
@@ -117,6 +121,20 @@ def save_config(cfg: dict, path: Path | None = None) -> None:
         target.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
     except Exception as exc:  # noqa: BLE001
         log.warning("config save failed: %s", exc)
+
+
+def pose_cycle_minutes(cfg: dict) -> int:
+    """Return the configured cycle interval as whole minutes within 1..1440 (default 30)."""
+    try:
+        val = int(float(cfg.get("pose_cycle_minutes") or 30))
+    except (TypeError, ValueError, OverflowError):
+        val = 30
+    return max(1, min(POSE_CYCLE_MAX_MINUTES, val))
+
+
+def fmt_minutes(minutes: int) -> str:
+    """Format a cycle interval: 45 -> 45分, 120 -> 2时, 90 -> 90分."""
+    return f"{minutes // 60}时" if minutes >= 60 and minutes % 60 == 0 else f"{minutes}分"
 
 
 def redact_config(cfg: dict) -> dict:

@@ -7,11 +7,22 @@ import math
 import secrets
 import time
 import tkinter as tk
+from tkinter import simpledialog
 from typing import TYPE_CHECKING
 
 from PIL import ImageTk
 
-from config_store import ASSETS_DIR, CURSOR_PATH, IS_WIN, autostart_enabled, save_config
+from config_store import (
+    ASSETS_DIR,
+    CURSOR_PATH,
+    IS_WIN,
+    POSE_CYCLE_CHOICES,
+    POSE_CYCLE_MAX_MINUTES,
+    autostart_enabled,
+    fmt_minutes,
+    pose_cycle_minutes,
+    save_config,
+)
 from gallery_window import GalleryWindow
 from providers import SERVICE_ORDER, ServiceQuota, fmt_countdown, fmt_reset_hm
 from renderer import (
@@ -123,45 +134,39 @@ def blend_hex(bg: str, fg: str, alpha: float) -> str:
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
-def next_shuffle_pose(
+# Weight = (draws since last shown) ** 3. Cubic growth keeps every draw random but makes a
+# pose seen in the last few draws very unlikely, while long-unseen poses dominate.
+POSE_WEIGHT_POWER = 3
+
+
+def next_weighted_pose(
     all_poses: list[str],
     current_pose: str | None = None,
-    bag: list[str] | None = None,
+    misses: dict | None = None,
     rng=None,
-) -> tuple[str, list[str]]:
-    """Draw next pose from an OS-CSPRNG shuffle bag without repeats until exhausted."""
-    unique_poses = list(dict.fromkeys(p for p in all_poses if p))
-    if not unique_poses:
-        return "chin", []
-    if len(unique_poses) == 1:
-        return unique_poses[0], []
+) -> tuple[str, dict[str, int]]:
+    """Draw the next pose, favouring those not shown for longest.
 
-    r = rng or secrets.SystemRandom()
-    valid_set = set(unique_poses)
-    rem: list[str] = []
-    seen: set[str] = set()
-    for p in (bag or []):
-        if p in valid_set and p not in seen:
-            seen.add(p)
-            rem.append(p)
+    ``misses`` counts the draws since each pose was last shown. The drawn pose resets
+    to 0, every other pose gains 1, and the current pose is never drawn again directly.
+    Poses without a count (first run, newly added art) start level with the longest-unseen one.
+    """
+    poses = list(dict.fromkeys(p for p in all_poses if p))
+    if not poses:
+        return "chin", {}
 
-    # Discard single stale bag entry if it only matches the active pose
-    if len(rem) == 1 and rem[0] == current_pose:
-        rem = []
+    known = {
+        p: max(0, int(v))
+        for p, v in (misses if isinstance(misses, dict) else {}).items()
+        if p in poses and isinstance(v, (int, float)) and math.isfinite(v)
+    }
+    fresh = max([1, *known.values()])
+    counts = {p: known.get(p, fresh) for p in poses}
 
-    if not rem:
-        rem = list(unique_poses)
-        r.shuffle(rem)
-        if rem[0] == current_pose and len(rem) > 1:
-            swap_i = 1 + r.randrange(len(rem) - 1)
-            rem[0], rem[swap_i] = rem[swap_i], rem[0]
-
-    if rem[0] == current_pose and len(rem) > 1:
-        swap_i = 1 + r.randrange(len(rem) - 1)
-        rem[0], rem[swap_i] = rem[swap_i], rem[0]
-
-    picked = rem.pop(0)
-    return picked, rem
+    pool = [p for p in poses if p != current_pose] or poses
+    weights = [max(1, counts[p]) ** POSE_WEIGHT_POWER for p in pool]
+    picked = (rng or secrets.SystemRandom()).choices(pool, weights=weights)[0]
+    return picked, {p: 0 if p == picked else counts[p] + 1 for p in poses}
 
 
 class PetWindow:
@@ -496,12 +501,31 @@ class PetWindow:
             for _gid, glabel, gkeys in POSE_GROUPS
         ]
 
+        cycle_min = pose_cycle_minutes(cfg)
+        is_custom = cycle_min not in POSE_CYCLE_CHOICES
+        interval_items = [
+            MenuItem(
+                kind="radio", label=f"每 {mv} 分钟" if mv < 60 else f"每 {mv // 60} 小时",
+                checked=(lambda v=mv: pose_cycle_minutes(cfg) == v),
+                command=(lambda v=mv: self._set_pose_interval(v)),
+            )
+            for mv in POSE_CYCLE_CHOICES
+        ]
+        interval_items.append(
+            MenuItem(
+                kind="radio", label=f"自定义（{cycle_min} 分钟）…" if is_custom else "自定义…",
+                checked=(lambda: pose_cycle_minutes(cfg) not in POSE_CYCLE_CHOICES),
+                command=self._ask_pose_interval,
+            )
+        )
+
         pose_items = [
             MenuItem(
-                kind="check", icon="🔁", label="随机循环（每30分钟不重样）",
+                kind="check", icon="🔁", label="随机循环（优先没看过的）",
                 checked=(lambda: bool(cfg.get("pose_cycle_enabled", False))),
                 command=self._toggle_pose_cycle,
             ),
+            MenuItem(kind="submenu", icon="⏱", label=f"随机切换时间（{fmt_minutes(cycle_min)}）", children=interval_items),
             MenuItem(kind="command", icon="🎲", label="立即随机换个动作", command=self._pick_random_pose),
             MenuItem(kind="separator"),
             *pose_group_submenus,
@@ -637,6 +661,9 @@ class PetWindow:
         self.app.cfg["idle_pose"] = key
         self.app.cfg["auto_mood"] = False
         self.app.cfg["pose_cycle_enabled"] = False
+        misses = self.app.cfg.get("pose_cycle_misses")
+        if isinstance(misses, dict) and key in misses:
+            misses[key] = 0  # picked by hand counts as seen
         save_config(self.app.cfg)
         self.invalidate_cache()
         if self._gallery_win and self._gallery_win.is_open:
@@ -647,9 +674,14 @@ class PetWindow:
         if not all_poses:
             return False
         cur = self._active_sprite_key()
-        picked, rem = next_shuffle_pose(all_poses, cur, self.app.cfg.get("pose_cycle_bag"))
+        misses = self.app.cfg.get("pose_cycle_misses")
+        bag = self.app.cfg.pop("pose_cycle_bag", None)
+        if bag and not misses:
+            # Up to v1.0.3 a shuffle bag held the poses still unseen this round: keep favouring them.
+            misses = {p: len(all_poses) if p in bag else 1 for p in all_poses}
+        picked, misses = next_weighted_pose(all_poses, cur, misses)
         self.app.cfg["idle_pose"] = picked
-        self.app.cfg["pose_cycle_bag"] = rem
+        self.app.cfg["pose_cycle_misses"] = misses
         self.app.cfg["pose_cycle_last_at"] = float(now if now is not None else time.time())
         if force:
             self.app.cfg["auto_mood"] = False
@@ -660,6 +692,23 @@ class PetWindow:
         if self._gallery_win and self._gallery_win.is_open:
             self._gallery_win.refresh()
         return True
+
+    def _set_pose_interval(self, minutes: int):
+        """Set the cycle interval and restart the countdown, so a shorter one never switches at once."""
+        self.app.cfg["pose_cycle_last_at"] = time.time()
+        self._set_cfg("pose_cycle_minutes", minutes)
+
+    def _ask_pose_interval(self):
+        win = self._gallery_win._win if self._gallery_win and self._gallery_win.is_open else None
+        val = simpledialog.askinteger(
+            "随机切换时间",
+            f"每隔多少分钟随机切换一次立绘？（1 - {POSE_CYCLE_MAX_MINUTES}）",
+            initialvalue=pose_cycle_minutes(self.app.cfg),
+            minvalue=1, maxvalue=POSE_CYCLE_MAX_MINUTES,
+            parent=win or self.root,
+        )
+        if val:
+            self._set_pose_interval(val)
 
     def _toggle_pose_cycle(self):
         cfg = self.app.cfg
@@ -1058,7 +1107,7 @@ class PetWindow:
         self.t += 0.09 * dt_step
         self.jump = max(0.0, self.jump - 0.045 * dt_step)
         if self.app.cfg.get("pose_cycle_enabled", False):
-            interval_s = max(60.0, float(self.app.cfg.get("pose_cycle_minutes") or 30) * 60.0)
+            interval_s = pose_cycle_minutes(self.app.cfg) * 60.0
             last_at = float(self.app.cfg.get("pose_cycle_last_at") or 0.0)
             if (now - last_at) >= interval_s:
                 self._advance_pose_cycle(now=now)

@@ -54,7 +54,7 @@ def main() -> None:
         cutouts=load_cutouts(ASSETS_DIR),
         _active_sprite_key=lambda: cfg["idle_pose"],
         _set_cfg=noop, _set_gpt_theme=noop, _select_pose=noop, _toggle_pose_cycle=noop,
-        _pick_random_pose=noop, _toggle_auto_mood=noop, _set_claude_source=noop,
+        _set_pose_interval=noop, _ask_pose_interval=noop, _pick_random_pose=noop, _toggle_auto_mood=noop, _set_claude_source=noop,
         _toggle_bubble_mode=noop, _toggle_cfg=noop, apply_scale=noop, trigger_duang_test=noop,
     )
     pw.P = lambda *c: PetWindow.P(pw, *c)
