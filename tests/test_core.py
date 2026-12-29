@@ -586,6 +586,15 @@ class TestRenderer(unittest.TestCase):
             hashes.add(hashlib.md5(img.tobytes()).hexdigest())
         self.assertEqual(len(hashes), 8)
 
+    def test_account_verification_is_not_a_network_error(self):
+        from providers import friendly_error, is_network_error
+
+        msg = ("Error: Eligibility check failed: Your current account is not eligible for Antigravity. "
+               "Verify your account to continue.")
+        self.assertFalse(is_network_error(msg))
+        self.assertIn("验证账号", friendly_error(msg))
+        self.assertTrue(is_network_error("Eligibility check failed: dial tcp: i/o timeout"))
+
     def test_weighted_random_pose_prefers_unseen(self):
         import random
 

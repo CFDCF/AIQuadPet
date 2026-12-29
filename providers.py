@@ -155,7 +155,15 @@ _NETWORK_ERROR_HINTS = (
 )
 
 
+def is_account_verification_error(text: str) -> bool:
+    """Google wants the user to verify the account; agy also words outages as "eligibility check failed"."""
+    low = str(text or "").lower()
+    return "not eligible for antigravity" in low or "verify your account" in low
+
+
 def is_network_error(text: str) -> bool:
+    if is_account_verification_error(text):
+        return False
     low = str(text or "").lower()
     return any(h in low for h in _NETWORK_ERROR_HINTS)
 
@@ -169,6 +177,8 @@ def friendly_error(text: str) -> str:
     """Short Chinese message for the bubble; raw text stays in the log / second detail line."""
     if "ca certificate bundle" in str(text or "").lower():
         return "程序运行文件缺失，请重启桌宠"
+    if is_account_verification_error(text):
+        return "Google 要求验证账号，验证后自动恢复"
     if is_network_error(text):
         return "网络连接失败，稍后自动重试"
     return str(text or "读取失败").strip()[:80]
