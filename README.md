@@ -22,7 +22,7 @@
 ## 功能
 
 - **四个平台一起看**：Codex（OpenAI）、Claude（Anthropic）、Antigravity（Google Gemini 额度池）、DeepSeek（余额 + 日 / 周消费预算）。
-- **不用手动登录**：Codex 和 Antigravity 调用本机已登录的命令行工具读取额度；Claude 直接复用本机 Claude Code 或 Claude 桌面版的登录状态，不需要复制 Cookie。
+- **不用手动登录**：Codex 调用本机已登录的命令行工具读取额度；Antigravity 优先从正在运行的 Antigravity 应用读取，应用没开时用 `agy` 命令行；Claude 直接复用本机 Claude Code 或 Claude 桌面版的登录状态，不需要复制 Cookie。
 - **8 种圆环布局 × 28 款立绘动作**：底座、徽章、双翼、星轨、头顶星冠……立绘分 5 组角色，可以定时随机轮换（5 分钟到 2 小时，也能自定义），越久没出现的立绘越容易被抽到。
 - **会动的桌宠**：120 fps 的 Q 弹挤压动画，拖到屏幕底部会自动吸附到任务栏上方，全屏看视频时自动隐藏。
 - **额度提醒**：额度低于阈值（默认 20% / 5%）或重置恢复时，从系统托盘弹出通知。
@@ -103,7 +103,7 @@ python -m pip install pyinstaller
 |---|---|---|---|
 | **Codex** | 安装并登录 [Codex](https://openai.com/codex/) 桌面端或命令行 | 本机 `codex app-server` 的 JSON-RPC 接口（`account/rateLimits/read`） | 5h / 周 |
 | **Claude** | 登录过 Claude Code **或** Claude 桌面版 | 依次尝试：Claude Code 的 OAuth 凭据 → 桌面版的加密凭据（DPAPI + AES-GCM 在本机解密）→ 本地缓存 → 桌面版的用量历史文件 | 5h / 周 |
-| **Antigravity** | 安装并登录 `agy` 命令行 | `agy usage --json`，只统计 Gemini 额度池 | 5h / 周 |
+| **Antigravity** | 打开 Antigravity 应用，或安装并登录 `agy` 命令行 | 应用的本机服务（仅 127.0.0.1），没开应用时用 `agy usage --json`；只统计 Gemini 额度池 | 5h / 周 |
 | **DeepSeek** | 一个 [DeepSeek API Key](https://platform.deepseek.com/api_keys) | 官方余额接口，再加上本地记录的消费 | 今日预算 / 本周预算 |
 
 DeepSeek 的 API Key 可以在「控制中心 → 偏好设置 → 设置 DeepSeek API Key」里填，也可以直接写进 `config.json` 的 `deepseek_api_key` 字段。每日预算（默认 ¥2）和每周预算（默认 ¥14，每周一重置）也在同一页修改。

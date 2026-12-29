@@ -413,3 +413,34 @@ def clean_stale_runtime_dirs(bundle_dir: str | None = None, min_age_s: float = 6
         except OSError:
             continue
     return removed
+
+
+def listening_tcp_ports(pid: int) -> set[int]:
+    """Return the IPv4 TCP ports that process ``pid`` is listening on (empty on failure)."""
+    if not sys.platform.startswith("win"):
+        return set()
+    try:
+        import ctypes
+
+        fn = ctypes.windll.iphlpapi.GetExtendedTcpTable
+        size = ctypes.c_ulong(0)
+        for _ in range(4):  # the table may grow between the size query and the read
+            buf = ctypes.create_string_buffer(size.value or 4)
+            # AF_INET = 2, TCP_TABLE_OWNER_PID_LISTENER = 3
+            rc = fn(buf, ctypes.byref(size), False, 2, 3, 0)
+            if rc == 0:
+                break
+            if rc != 122:  # ERROR_INSUFFICIENT_BUFFER
+                return set()
+        else:
+            return set()
+        count = int.from_bytes(buf.raw[:4], "little")
+        ports: set[int] = set()
+        for i in range(count):
+            # MIB_TCPROW_OWNER_PID: state, localAddr, localPort (network order), remoteAddr, remotePort, pid
+            row = buf.raw[4 + i * 24:28 + i * 24]
+            if int.from_bytes(row[20:24], "little") == pid:
+                ports.add(int.from_bytes(row[8:10], "big"))
+        return ports
+    except Exception:  # noqa: BLE001
+        return set()

@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 import datetime as dt
 import glob
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -22,6 +23,8 @@ import time
 from typing import Any
 
 from config_store import CLAUDE_QUOTA_CACHE_PATH, DEEPSEEK_TRACKER_PATH
+
+log = logging.getLogger("ai_quad_pet")
 
 CREATE_NO_WINDOW = 0x08000000
 CHROME_UA = (
@@ -178,7 +181,7 @@ def friendly_error(text: str) -> str:
     if "ca certificate bundle" in str(text or "").lower():
         return "程序运行文件缺失，请重启桌宠"
     if is_account_verification_error(text):
-        return "Google 要求验证账号，验证后自动恢复"
+        return "CLI 需验证账号，请打开 Antigravity"
     if is_network_error(text):
         return "网络连接失败，稍后自动重试"
     return str(text or "读取失败").strip()[:80]
@@ -698,6 +701,8 @@ def parse_antigravity_json(raw_text: str, source: str = "agy CLI") -> ServiceQuo
     groups: list[dict] = []
     direct_buckets: list[dict] = []
     for obj in reversed(objs):
+        if isinstance(obj.get("response"), dict):
+            obj = obj["response"]  # local service wraps the summary
         cmd_data = (obj.get("command") or {}).get("data") if isinstance(obj.get("command"), dict) else None
         data = obj.get("data") if isinstance(obj.get("data"), dict) else None
         for container in (cmd_data, data, obj):
@@ -798,11 +803,63 @@ def parse_antigravity_json(raw_text: str, source: str = "agy CLI") -> ServiceQuo
     )
 
 
+def antigravity_local_endpoints(folder: Path | None = None) -> list[tuple[str, str]]:
+    """Find running Antigravity app/IDE services as (base_url, token).
+
+    Each service writes ~/.gemini/antigravity/daemon/hub_<port>.json. Files of ended services stay
+    behind, so one is used only while its own process still listens on the port it names; the token
+    is therefore never sent to an unrelated program.
+    """
+    from win_utils import listening_tcp_ports
+
+    folder = folder or Path.home() / ".gemini" / "antigravity" / "daemon"
+    found: list[tuple[str, str]] = []
+    for path in folder.glob("hub_*.json"):
+        try:
+            info = json.loads(path.read_text(encoding="utf-8-sig"))
+            pid, token = int(info["pid"]), str(info["csrfToken"])
+            ports = {s: int(info.get(f"{s}Port") or 0) for s in ("http", "https")}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            continue
+        if pid <= 0 or not token:
+            continue
+        open_ports = listening_tcp_ports(pid)
+        found += [(f"{s}://127.0.0.1:{p}", token) for s, p in ports.items() if p in open_ports]
+    return found
+
+
+def fetch_antigravity_local() -> ServiceQuota | None:
+    """Read the quota from the running Antigravity app (approach from BrimDeck); None if unavailable."""
+    import requests
+
+    for base, token in antigravity_local_endpoints():
+        try:
+            with requests.Session() as sess:
+                sess.trust_env = False  # loopback only: never through a system proxy
+                resp = sess.post(
+                    f"{base}/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary",
+                    json={}, headers={"x-codeium-csrf-token": token},
+                    timeout=8, allow_redirects=False,
+                    verify=False,  # the service uses a self-signed certificate on 127.0.0.1
+                )
+            if resp.status_code == 200:
+                return parse_antigravity_json(resp.content.decode("utf-8", "replace"), source="Antigravity 应用")
+            log.info("antigravity local service: HTTP %s", resp.status_code)
+        except (requests.RequestException, ProviderError) as exc:
+            log.info("antigravity local service: %s", type(exc).__name__)
+    return None
+
+
 def fetch_antigravity(cfg: dict) -> ServiceQuota:
     if not cfg.get("antigravity_enabled", True):
         return ServiceQuota(key="antigravity", name="Antigravity", status="unconfigured", headline="已关闭")
 
     custom_cmd = str(cfg.get("antigravity_command") or "").strip()
+    if not custom_cmd:
+        local = fetch_antigravity_local()
+        if local is not None:
+            return local
+
     cmds: list[list[str]] = []
     if custom_cmd:
         cmds.append(shlex.split(custom_cmd, posix=False))

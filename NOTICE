@@ -6,4 +6,6 @@ This product includes software derived from BrimDeck
 claude_brimdeck.py is a Python port of BrimDeck's Claude quota reader
 (C# -> Python), with changes: disk cache keyed by hashed account ids,
 per-token 429 backoff, and an offline plan-usage-history fallback.
+Reading Antigravity quotas from the running app's local service (providers.py)
+follows BrimDeck's approach.
 The BrimDeck-style bubble animation in pet_window.py is also adapted from it.

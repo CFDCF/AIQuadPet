@@ -586,6 +586,61 @@ class TestRenderer(unittest.TestCase):
             hashes.add(hashlib.md5(img.tobytes()).hexdigest())
         self.assertEqual(len(hashes), 8)
 
+    def test_antigravity_local_service(self):
+        import json
+        import os
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        import providers
+
+        summary = {"response": {"groups": [
+            {"displayName": "Gemini Models", "buckets": [
+                {"bucketId": "gemini-weekly", "window": "weekly", "remainingFraction": 0.84, "resetTime": "2027-01-01T00:54:04Z"},
+                {"bucketId": "gemini-5h", "window": "5h", "remainingFraction": 0.5, "resetTime": "2026-12-29T16:52:22Z"}]},
+            {"displayName": "Claude and GPT models", "buckets": [{"bucketId": "3p-5h", "window": "5h", "remainingFraction": 1}]}]}}
+        seen = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                seen.append((self.path.rsplit("/", 1)[-1], self.headers.get("x-codeium-csrf-token")))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps(summary).encode())
+
+            def log_message(self, *a):
+                pass
+
+        srv = HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        port = srv.server_address[1]
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                folder = Path(td)
+                (folder / "hub_1.json").write_text(json.dumps({"pid": os.getpid(), "httpPort": port, "httpsPort": 0, "csrfToken": "t"}))
+                # Leftover files: wrong process for the port, port not open, broken JSON
+                (folder / "hub_2.json").write_text(json.dumps({"pid": 4, "httpPort": port, "csrfToken": "leak"}))
+                (folder / "hub_3.json").write_text(json.dumps({"pid": os.getpid(), "httpPort": 1, "csrfToken": "leak"}))
+                (folder / "hub_4.json").write_text("{")
+                eps = providers.antigravity_local_endpoints(folder)
+            self.assertEqual(eps, [(f"http://127.0.0.1:{port}", "t")])
+            with mock.patch("providers.antigravity_local_endpoints", return_value=eps), \
+                    mock.patch("providers.subprocess.run", side_effect=AssertionError("CLI must not run")):
+                q = providers.fetch_antigravity({})
+        finally:
+            srv.shutdown()
+            srv.server_close()
+        self.assertEqual((q.ok, q.outer_pct, q.inner_pct), (True, 50.0, 84.0))
+        self.assertEqual(seen, [("RetrieveUserQuotaSummary", "t")])
+
+        # App not running or its service broken: fall back to the CLI
+        with mock.patch("providers.antigravity_local_endpoints", return_value=[("http://127.0.0.1:1", "t")]), \
+                mock.patch("providers.find_antigravity_executable", return_value="agy"), \
+                mock.patch("providers.subprocess.run", return_value=mock.Mock(stdout=json.dumps(summary), stderr="")) as run:
+            self.assertTrue(providers.fetch_antigravity({}).ok)
+        self.assertEqual(run.call_count, 1)
+
     def test_account_verification_is_not_a_network_error(self):
         from providers import friendly_error, is_network_error
 
@@ -865,7 +920,8 @@ class TestRenderer(unittest.TestCase):
             calls.append(cmd)
             raise subprocess.TimeoutExpired(cmd=cmd, timeout=28)
 
-        with mock.patch("providers.find_antigravity_executable", return_value="C:\\fake\\agy.exe"), mock.patch("providers.subprocess.run", side_effect=fake_run):
+        with mock.patch("providers.fetch_antigravity_local", return_value=None), \
+                mock.patch("providers.find_antigravity_executable", return_value="C:\\fake\\agy.exe"), mock.patch("providers.subprocess.run", side_effect=fake_run):
             res = fetch_antigravity({"antigravity_enabled": True})
         self.assertFalse(res.ok)
         self.assertEqual(len(calls), 1)

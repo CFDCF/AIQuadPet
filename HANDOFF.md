@@ -12,7 +12,7 @@
 It sits above the Windows taskbar and monitors live remaining quotas / balances across 4 AI platforms simultaneously:
 1. **Codex (OpenAI)**: `5h` & `weekly` limits read via local `codex app-server` JSON-RPC (`account/rateLimits/read`), with `~/.codex-maid-widget/control.json` fallback + an OS-owned `34×133` transparent `WS_CHILD` double-ring card embedded directly inside the Codex desktop app sidebar.
 2. **Claude (Anthropic)**: `5h`, `weekly`, and Sonnet/Opus sub-pool remaining % read using a BrimDeck-ported 4-tier zero-cookie reader (`claude_brimdeck.py`): Claude Code OAuth -> Claude Desktop Chromium `os_crypt` AES-256-GCM + DPAPI -> per-token 429 exponential backoff + disk cache -> Desktop `plan-usage-history.json` offline fallback.
-3. **Antigravity (Google Gemini pool)**: `5h` & `weekly` limits read from `agy usage --json` (filtered strictly to the Gemini group, ignoring 3p Claude/GPT groups).
+3. **Antigravity (Google Gemini pool)**: `5h` & `weekly` limits read from the running Antigravity app's loopback service first (`fetch_antigravity_local`: `~/.gemini/antigravity/daemon/hub_*.json` -> `RetrieveUserQuotaSummary`), falling back to `agy usage --json` (filtered strictly to the Gemini group, ignoring 3p Claude/GPT groups).
 4. **DeepSeek**: Account balance (`GET https://api.deepseek.com/user/balance`) + local daily (`¥2`) / weekly (`¥14`, Monday reset) spending tracker (`deepseek_tracker.json`).
 
 ---
@@ -147,4 +147,4 @@ All 16 new character sprites follow consistent chest/waist-up 2-head-tall big-he
 2. **DeepSeek Daily/Weekly Chart or Usage Sparkline**: `deepseek_tracker.json` could log daily history points and plot a 7-day mini spend bar chart inside the Overview card.
 3. **Mouse-Interaction Animations & Reset Celebrations**: Match pet celebration pose to whichever model just reset, or auto-switch to DeepSeek / Gemini / Claude / GPT avatar when clicking a specific provider's ring.
 4. **Auto-Updater / Portable Config Export**: Add backup/restore of non-secret layout preferences from the Settings tab (`redact_config` helper already exists in `config_store.py`).
-5. **Antigravity Direct IPC (Future)**: Replace the 28s `agy usage --json` subprocess call if `agy` exposes a lightweight local socket/HTTP status endpoint like Codex's `app-server`.
+5. **Antigravity Direct IPC**: done via the app's local service; the 28s `agy usage --json` call remains only as the fallback when the app is closed.
