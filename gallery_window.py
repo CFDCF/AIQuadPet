@@ -424,6 +424,18 @@ class GalleryWindow:
                     cv.create_text(x1 + cw * 0.5, y1 + 86, text=q.headline or "--", anchor="c", fill=self.TEXT_MUTED, font=f(16, "bold"))
                     if q.error:
                         cv.create_text(x1 + cw * 0.5, y1 + 116, text=q.error[:44], anchor="c", fill=self.RED, font=f(8))
+            elif q.ok and "today_spent" in q.extra:
+                sym = str(q.extra.get("symbol") or "¥")
+                total = float(q.extra.get("total") or 0.0)
+                c_day = self.RED if (q.outer_pct is not None and q.outer_pct <= 20.0) else self.TEXT_PRIMARY
+                c_bal = self.RED if total <= float(cfg.get("deepseek_low_balance") or 0.0) else self.TEXT_PRIMARY
+                lx, rx = x1 + cw * 0.28, x1 + cw * 0.72
+                cv.create_text(lx, y1 + 88, text=f"{sym}{float(q.extra['today_spent']):.2f}", anchor="c", fill=c_day, font=f(24, "bold"))
+                cv.create_text(rx, y1 + 88, text=f"{sym}{total:.2f}", anchor="c", fill=c_bal, font=f(24, "bold"))
+                cv.create_text(lx, y1 + 118, text="今日消耗", anchor="c", fill=self.TEXT_SUB, font=f(8))
+                cv.create_text(rx, y1 + 118, text="总余额", anchor="c", fill=self.TEXT_SUB, font=f(8))
+                if q.details:
+                    cv.create_text(x1 + cw * 0.5, y1 + 140, text=q.details[0][:46], anchor="c", fill=self.TEXT_MUTED, font=f(8))
             else:
                 val_col = self.RED if (q.ok and q.min_pct() is not None and q.min_pct() <= 20.0) else (self.TEXT_PRIMARY if q.ok else self.TEXT_MUTED)
                 cv.create_text(x1 + cw * 0.5, y1 + 86, text=q.headline or "--", anchor="c", fill=val_col, font=f(24, "bold"))

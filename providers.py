@@ -151,6 +151,13 @@ def fmt_countdown(
     return f"{max(1, rem_m)}分"
 
 
+def fmt_money3(value: float, symbol: str = "¥") -> str:
+    """Money in three digits (0.01 / 1.23 / 34.6 / 128), so both bubble columns stay equally wide."""
+    v = max(0.0, float(value))
+    digits = 2 if v < 9.995 else (1 if v < 99.95 else 0)
+    return f"{symbol}{v:.{digits}f}"
+
+
 _NETWORK_ERROR_HINTS = (
     "connection aborted", "connectionerror", "connection reset", "remotedisconnected", "max retries",
     "timed out", "timeout", "nameresolution", "getaddrinfo", "proxyerror", "sslerror", "eligibility check",
@@ -1191,6 +1198,7 @@ def make_demo_quotas() -> dict[str, ServiceQuota]:
             headline="¥40.09",
             details=["日余 ¥1.50/2 · 周余 ¥9.52/14", "今日已花 ¥0.50 · 本周已花 ¥4.48", "充值 ¥40.09 · 赠送 ¥0.00"],
             updated_at=now,
-            extra={"currency": "CNY", "symbol": "¥", "total": 40.09, "granted": 0.0, "topped_up": 40.09},
+            extra={"currency": "CNY", "symbol": "¥", "total": 40.09, "granted": 0.0, "topped_up": 40.09,
+                   "today_spent": 0.50, "week_spent": 4.48, "day_rem": 1.50, "week_rem": 9.52},
         ),
     }

@@ -13,7 +13,7 @@ It sits above the Windows taskbar and monitors live remaining quotas / balances 
 1. **Codex (OpenAI)**: `5h` & `weekly` limits read via local `codex app-server` JSON-RPC (`account/rateLimits/read`), with `~/.codex-maid-widget/control.json` fallback + an OS-owned `34×133` transparent `WS_CHILD` double-ring card embedded directly inside the Codex desktop app sidebar.
 2. **Claude (Anthropic)**: `5h`, `weekly`, and Sonnet/Opus sub-pool remaining % read using a BrimDeck-ported 4-tier zero-cookie reader (`claude_brimdeck.py`): Claude Code OAuth -> Claude Desktop Chromium `os_crypt` AES-256-GCM + DPAPI -> per-token 429 exponential backoff + disk cache -> Desktop `plan-usage-history.json` offline fallback.
 3. **Antigravity (Google Gemini pool)**: `5h` & `weekly` limits read from the running Antigravity app's loopback service first (`fetch_antigravity_local`: `~/.gemini/antigravity/daemon/hub_*.json` -> `RetrieveUserQuotaSummary`), falling back to `agy usage --json` (filtered strictly to the Gemini group, ignoring 3p Claude/GPT groups).
-4. **DeepSeek**: Account balance (`GET https://api.deepseek.com/user/balance`) + local daily (`¥2`) / weekly (`¥14`, Monday reset) spending tracker (`deepseek_tracker.json`).
+4. **DeepSeek**: Account balance (`GET https://api.deepseek.com/user/balance`) + local daily (`¥2`) / weekly (`¥14`, Monday reset) spending tracker (`deepseek_tracker.json`). Bubble row: today's spend (left) | balance (right), three digits each via `fmt_money3`; balance turns red at `deepseek_low_balance`.
 
 ---
 

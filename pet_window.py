@@ -24,7 +24,7 @@ from config_store import (
     save_config,
 )
 from gallery_window import GalleryWindow
-from providers import SERVICE_ORDER, ServiceQuota, fmt_countdown, fmt_reset_hm
+from providers import SERVICE_ORDER, ServiceQuota, fmt_countdown, fmt_money3, fmt_reset_hm
 from renderer import (
     LAYOUT_STYLES,
     POSE_CHOICES,
@@ -173,7 +173,7 @@ class PetWindow:
     """Compact transparent desktop pet with top hover quota card and smooth duangduang click physics."""
 
     BW = 208  # narrow tall top hover card width (fits 2-col large % + labels/resets cleanly)
-    BH = 382  # taller top hover card area (supports stacked 2-col 5h/周 layout + expanded view)
+    BH = 410  # taller top hover card area (supports stacked 2-col 5h/周 layout + expanded view)
     CW = 248  # window & bottom pet + rings column width (centered)
     CH = 252  # bottom pet + rings area height
     W = CW
@@ -918,9 +918,9 @@ class PetWindow:
         if msg:
             ch_t = 76.0
         elif not self.expanded:
-            ch_t = pad * 2 + 20.0 + 74.0 * 3 + 50.0
+            ch_t = pad * 2 + 20.0 + 74.0 * 3 + 66.0
         else:
-            ch_t = pad * 2 + 20.0 + 84.0 * 3 + 56.0 + 16.0
+            ch_t = pad * 2 + 20.0 + 84.0 * 3 + 84.0 + 16.0
 
         y2_t = self.BH - 2.0
         y1_t = max(6.0, y2_t - ch_t)
@@ -1064,6 +1064,23 @@ class PetWindow:
                             err = q.error[:26] if q.error else "待连接"
                             cv.create_text(*self.P(cx, ry + 43), text=err, anchor="n", fill=blend_hex(bg_hex, "#94A3B8", r_alpha), font=f(8), width=wrap_w, justify="center")
                 step = 74.0 if not self.expanded else 84.0
+            elif q.ok and "today_spent" in q.extra:
+                if r_alpha > 0.04 and cur_w_now >= 132.0:
+                    sym = str(q.extra.get("symbol") or "¥")
+                    total = float(q.extra.get("total") or 0.0)
+                    low = float(self.app.cfg.get("deepseek_low_balance") or 0.0)
+                    c_day = "#F87171" if (q.outer_pct is not None and q.outer_pct <= 20.0) else "#F8FAFC"
+                    c_bal = "#F87171" if total <= low else "#F8FAFC"
+                    if _fits_y(ry + 14.0, 32.0):
+                        cv.create_text(*self.P(lx, ry + 14), text=fmt_money3(q.extra["today_spent"], sym), anchor="n", fill=blend_hex(bg_hex, c_day, r_alpha), font=f(20, "bold"))
+                        cv.create_text(*self.P(rx, ry + 14), text=fmt_money3(total, sym), anchor="n", fill=blend_hex(bg_hex, c_bal, r_alpha), font=f(20, "bold"))
+                    if _fits_y(ry + 50.0, 14.0):
+                        cv.create_text(*self.P(lx, ry + 50), text="今日消耗", anchor="n", fill=blend_hex(bg_hex, "#CBD5E1", r_alpha), font=f(8))
+                        cv.create_text(*self.P(rx, ry + 50), text="总余额", anchor="n", fill=blend_hex(bg_hex, "#CBD5E1", r_alpha), font=f(8))
+                    if self.expanded and _fits_y(ry + 67.0, 11.0):
+                        sub = f"本周已花 {sym}{float(q.extra.get('week_spent') or 0.0):.2f} · 余额 {sym}{total:.2f}"
+                        cv.create_text(*self.P(cx, ry + 67), text=sub, anchor="n", fill=blend_hex(bg_hex, "#64748B", r_alpha), font=f(7), width=wrap_w, justify="center")
+                step = 66.0 if not self.expanded else 84.0
             else:
                 if r_alpha > 0.04 and cur_w_now >= 110.0:
                     val_col = "#F87171" if (q.ok and q.min_pct() is not None and q.min_pct() <= 20.0) else ("#F8FAFC" if q.ok else "#94A3B8")
@@ -1076,7 +1093,7 @@ class PetWindow:
                     elif not q.ok and _fits_y(ry + 44.0, 11.0):
                         err_txt = q.error[:26] if q.error else "待连接"
                         cv.create_text(*self.P(cx, ry + 44), text=err_txt, anchor="n", fill=blend_hex(bg_hex, "#94A3B8", r_alpha), font=f(8), width=wrap_w, justify="center")
-                step = 50.0 if not self.expanded else 56.0
+                step = 66.0 if not self.expanded else 84.0
 
             if idx < len(SERVICE_ORDER) - 1:
                 sep_y = ry + step - 4.0

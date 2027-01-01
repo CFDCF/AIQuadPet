@@ -36,6 +36,7 @@ from providers import (
     parse_antigravity_json,
     parse_claude_usage,
     parse_codex_rate_limits,
+    fmt_money3,
     parse_deepseek_balance_with_tracker,
     update_deepseek_tracker,
 )
@@ -127,6 +128,11 @@ class TestProviders(unittest.TestCase):
         q2 = parse_antigravity_json(raw_snake)
         self.assertAlmostEqual(q2.outer_pct, 70.0)
         self.assertAlmostEqual(q2.inner_pct, 45.0)
+
+    def test_money_three_digits(self):
+        for v, want in ((0, "¥0.00"), (0.01, "¥0.01"), (1.234, "¥1.23"), (9.996, "¥10.0"), (34.56, "¥34.6"),
+                        (99.96, "¥100"), (1234.5, "¥1234")):
+            self.assertEqual(fmt_money3(v), want)
 
     def test_deepseek_daily_2_weekly_14_tracker_and_rollover(self):
         tz = dt.timezone(dt.timedelta(hours=1))
@@ -791,13 +797,16 @@ class TestRenderer(unittest.TestCase):
             self.assertTrue(any(t.startswith("周 ") for t in texts))
             pct_fonts = [cv.itemcget(it, "font") for it in cv.find_all() if cv.type(it) == "text" and cv.itemcget(it, "text") == "55%"]
             self.assertTrue(pct_fonts and "20" in pct_fonts[0])
+            # DeepSeek row: today's spend on the left, balance on the right, three digits each
+            for t in ("¥0.50", "今日消耗", "¥40.1", "总余额"):
+                self.assertIn(t, texts)
 
             # Expanded bubble includes DeepSeek spend details
             cv.delete("all")
             pw.expanded = True
             PetWindow._draw_card(pw, 1000.0, anim_p=1.0, anim_dir="open")
             exp_texts = [cv.itemcget(it, "text") for it in cv.find_all() if cv.type(it) == "text"]
-            self.assertTrue(any("今日已花" in t for t in exp_texts))
+            self.assertTrue(any("本周已花" in t for t in exp_texts))
 
             # Verify all 4 Control Center tabs ("overview", "layouts", "poses", "settings")
             gw.show(tab="overview")
